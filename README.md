@@ -21,7 +21,8 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **Judging, three ways:**
   - **Your own Claude or ChatGPT app (free with your subscription):** the host taps "Judge with my Claude / ChatGPT", copies the prompt, pastes it into a new chat, then pastes the reply back. Everyone sees the full verdict.
   - **Built-in scorer:** instant and free, rates teams from player ratings.
-  - **Automatic Claude judge:** set `ANTHROPIC_API_KEY` on the server (billed per use on the Anthropic API, separate from Claude subscriptions).
+  - **Automatic Gemini judge (free tier):** create a key at aistudio.google.com and set `GEMINI_API_KEY` on the server. Free-tier usage has rate limits and Google may use it to improve its products.
+  - **Automatic Claude judge:** set `ANTHROPIC_API_KEY` (billed per use on the Anthropic API, separate from Claude subscriptions). Takes priority over Gemini if both are set.
 - Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused).
 
 **After the mega auction**
@@ -94,7 +95,9 @@ Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are 
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
 | `DB_PATH` | `./data/auction.db` | SQLite file location |
-| `ANTHROPIC_API_KEY` | (none) | Optional. Turns on the automatic Claude judge. Leave blank to use the copy/paste or built-in judge |
+| `GEMINI_API_KEY` | (none) | Optional. Free automatic judge via Google AI Studio |
+| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model id (copy one from AI Studio if needed) |
+| `ANTHROPIC_API_KEY` | (none) | Optional. Paid automatic Claude judge; used instead of Gemini when set |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model used for judging |
 | `ICE_SERVERS` | Google + Cloudflare STUN | JSON array of WebRTC ICE servers for voice (add TURN here) |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | (none) | Simpler way to add one TURN server |

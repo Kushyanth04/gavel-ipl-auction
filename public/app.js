@@ -919,7 +919,7 @@
     const judgePanel = $('#judgePanel');
     if (S.me.isHost) {
       morph(judgePanel, META.aiJudge
-        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge the teams</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button>`
+        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge with ${META.aiJudge.startsWith('gemini') ? 'Gemini' : 'Claude'}</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button>`
         : `<button class="btn gold block" id="chatJudgeBtn">🤖 Judge with my Claude / ChatGPT</button><button class="btn sm block" id="judgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>
            <p class="hint">Your own AI app gives the full verdict for free with your subscription. The built-in scorer is instant but simpler.</p>`);
       const pendingOk = async () => {
@@ -1112,7 +1112,7 @@
         <h1>${esc(w.name)}</h1><div class="muted">Owned by <b style="color:var(--text)">${esc(w.owner?.name || '')}</b></div>
         ${mega && mega.winner !== r.winner ? `<p class="small" style="color:var(--gold2)">New champion! ${esc(mega.winner)} won the mega auction round.</p>` : ''}
         ${r.headline ? `<p style="font-size:18px;font-weight:600">${esc(r.headline)}</p>` : ''}<p>${esc(r.summary)}</p>
-        <p class="small muted" style="margin-top:14px">${r.judge && r.judge.startsWith('claude') ? `Judged by Claude (${esc(r.judge.split(':')[1] || '')})` : r.judge === 'manual' ? "Judged by the host's AI app" : 'Judged by the built-in scorer'}</p>
+        <p class="small muted" style="margin-top:14px">${r.judge && /^(claude|gemini):/.test(r.judge) ? `Judged by ${r.judge.startsWith('gemini') ? 'Gemini' : 'Claude'} (${esc(r.judge.split(':')[1] || '')})` : r.judge === 'manual' ? "Judged by the host's AI app" : 'Judged by the built-in scorer'}</p>
       </div>
       ${r.awards?.length ? `<div class="awards" style="margin:14px 0">${r.awards.map((a) => `<div class="card pad"><div class="section-title" style="margin-top:0;color:var(--gold)">${esc(a.title)}</div><div>${esc(a.detail)}</div></div>`).join('')}</div>` : ''}
       <div class="rank-grid">${r.teams.map((t, i) => {

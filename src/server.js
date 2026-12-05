@@ -8,7 +8,7 @@ const { PLAYERS } = require('./data/players');
 const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
 const { LineupError } = require('./game/lineup');
-const { judgeTeams, buildPrompt, parseReply, hasApiKey } = require('./game/judge');
+const { judgeTeams, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
 
 const PORT = Number(process.env.PORT) || 3000;
 // WebRTC ICE servers for voice chat. STUN works on most Wi-Fi; add a TURN server for
@@ -80,10 +80,10 @@ console.log(`Restored ${rooms.size} room(s)`);
 
 // ---------- HTTP ----------
 app.use(express.json());
-app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: hasApiKey() }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: aiJudgeName() }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: hasApiKey(), iceServers: iceServers() });
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: aiJudgeName(), iceServers: iceServers() });
 });
 app.get('/api/rooms/:code', (req, res) => {
   const room = rooms.get(String(req.params.code).toUpperCase());
@@ -237,7 +237,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 server.listen(PORT, () => {
-  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${hasApiKey() ? 'on' : 'built-in scorer + copy/paste'})`);
+  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${aiJudgeName() || 'built-in scorer + copy/paste'})`);
 });
 
 module.exports = { app, server, rooms };

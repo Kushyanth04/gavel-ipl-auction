@@ -36,6 +36,25 @@ global.fetch = async (url, opts) => {
   global.fetch = async () => ({ ok: false, status: 500, text: async () => 'boom' });
   const fb = await judgeTeams(entries, DEFAULT_SETTINGS);
   if (fb.judge !== 'offline' || !fb.result.winner) throw new Error('fallback failed');
+  // Gemini path (free tier key), used when no Claude key is set
+  process.env.ANTHROPIC_API_KEY = '';
+  process.env.GEMINI_API_KEY = 'AIzaSyTESTKEY-0123456789abcdef';
+  let gUrl = null;
+  let gHeaders = null;
+  global.fetch = async (url, opts) => {
+    gUrl = url;
+    gHeaders = opts.headers;
+    const body = JSON.stringify({ winner: 'CSK', headline: 'CSK win', summary: 'ok', teams: [
+      { team: 'CSK', score: 90, batting: 9, bowling: 9, balance: 9, impact: 8, captaincy: 8, strengths: [], weaknesses: [], keyPlayer: 'Jasprit Bumrah', verdict: 'v' },
+      { team: 'MI', score: 80, batting: 8, bowling: 8, balance: 8, impact: 7, captaincy: 8, strengths: [], weaknesses: [], keyPlayer: 'Sunil Narine', verdict: 'v' }], awards: [] });
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: body }] } }] }) };
+  };
+  const g = await judgeTeams(entries, DEFAULT_SETTINGS);
+  if (!g.judge.startsWith('gemini:') || g.result.winner !== 'CSK' || !gUrl.includes(':generateContent') || !gHeaders['x-goog-api-key']) throw new Error('gemini path failed ' + g.judge);
+  console.log('gemini judge ok:', g.judge);
+  process.env.GEMINI_API_KEY = '';
+  const none = await judgeTeams(entries, DEFAULT_SETTINGS);
+  if (none.judge !== 'offline') throw new Error('no key should be offline');
   console.log(buildPrompt(entries, DEFAULT_SETTINGS).split('\n').slice(14, 34).join('\n'));
   console.log('\nJUDGE TESTS OK  (model:', captured.model + ')');
 })().catch((e) => { console.error(e); process.exit(1); });

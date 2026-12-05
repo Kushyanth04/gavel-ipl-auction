@@ -209,9 +209,45 @@ function heuristicJudge(entries) {
   };
 }
 
-// Real Anthropic keys start with "sk-"; anything else (blank, "none") means no AI judge
+// ---------- Gemini (Google AI Studio free tier works) ----------
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+
+async function geminiJudge(entries, settings) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: buildPrompt(entries, settings) }] }],
+        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
+      }),
+    });
+    if (!res.ok) throw new Error(`Gemini API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const data = await res.json();
+    const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+    if (!text) throw new Error(`Gemini returned no text (${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || 'unknown'})`);
+    return normalise(extractJson(text), entries);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Real Anthropic keys start with "sk-"; anything else (blank, "none") means no Claude judge
 function hasApiKey() {
   return /^sk-/.test(process.env.ANTHROPIC_API_KEY || '');
+}
+function hasGeminiKey() {
+  return (process.env.GEMINI_API_KEY || '').trim().length > 20;
+}
+// Which automatic judge runs: Claude if its key is set, else Gemini, else none
+function aiJudgeName() {
+  if (hasApiKey()) return `claude:${MODEL}`;
+  if (hasGeminiKey()) return `gemini:${GEMINI_MODEL}`;
+  return null;
 }
 
 // For the copy/paste flow: the host's own Claude or ChatGPT app writes the reply
@@ -220,17 +256,19 @@ function parseReply(text, entries) {
 }
 
 async function judgeTeams(entries, settings) {
-  if (hasApiKey()) {
+  const name = aiJudgeName();
+  if (name) {
     try {
-      return { result: await claudeJudge(entries, settings), judge: `claude:${MODEL}` };
+      const result = name.startsWith('claude') ? await claudeJudge(entries, settings) : await geminiJudge(entries, settings);
+      return { result, judge: name };
     } catch (e) {
-      console.error('Claude judge failed, using offline judge:', e.message);
+      console.error('AI judge failed, using built-in judge:', e.message);
       const result = heuristicJudge(entries);
-      result.summary = `AI judge was unavailable (${e.message.slice(0, 120)}), so the offline judge scored this. ` + result.summary;
+      result.summary = `The AI judge was unavailable (${e.message.slice(0, 120)}), so the built-in judge scored this. ` + result.summary;
       return { result, judge: 'offline' };
     }
   }
   return { result: heuristicJudge(entries), judge: 'offline' };
 }
 
-module.exports = { judgeTeams, buildPrompt, heuristicJudge, parseReply, hasApiKey };
+module.exports = { judgeTeams, buildPrompt, heuristicJudge, parseReply, hasApiKey, aiJudgeName };
