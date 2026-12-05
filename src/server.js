@@ -11,16 +11,64 @@ const { LineupError } = require('./game/lineup');
 const { judgeTeams, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
 
 const PORT = Number(process.env.PORT) || 3000;
-// WebRTC ICE servers for voice chat. STUN works on most Wi-Fi; add a TURN server for
-// friends on mobile data / strict NATs (ICE_SERVERS as JSON, or TURN_URL + credentials).
-function iceServers() {
+// ---------- WebRTC ICE servers for voice chat ----------
+// STUN alone works when both people are on friendly networks. Phones on mobile data or strict
+// Wi-Fi usually need a TURN relay. Supported (all optional, combine freely):
+//   METERED_TURN_URL   https://<app>.metered.live/api/v1/turn/credentials?apiKey=...  (Metered Open Relay, free tier)
+//   CF_TURN_KEY_ID + CF_TURN_API_TOKEN   Cloudflare Realtime TURN key (free tier)
+//   ICE_SERVERS        raw JSON array of ICE servers
+//   TURN_URL + TURN_USERNAME + TURN_CREDENTIAL   one static TURN server
+function staticIceServers() {
   if (process.env.ICE_SERVERS) {
     try { return JSON.parse(process.env.ICE_SERVERS); } catch { console.error('ICE_SERVERS is not valid JSON'); }
   }
-  const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  const list = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
   if (process.env.TURN_URL) {
     list.push({ urls: process.env.TURN_URL.split(','), username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
   }
+  return list;
+}
+const hasRelayConfig = () => !!(process.env.METERED_TURN_URL || (process.env.CF_TURN_KEY_ID && process.env.CF_TURN_API_TOKEN)
+  || process.env.TURN_URL || /turn:/.test(process.env.ICE_SERVERS || ''));
+
+let iceCache = { at: 0, list: null };
+async function iceServers() {
+  if (iceCache.list && Date.now() - iceCache.at < 6 * 3600 * 1000) return iceCache.list;
+  const list = staticIceServers();
+  const grab = async (label, fn) => {
+    try {
+      const extra = await fn();
+      if (Array.isArray(extra) && extra.length) list.push(...extra);
+    } catch (e) {
+      console.error(`${label} TURN credentials failed:`, e.message);
+    }
+  };
+  if (process.env.METERED_TURN_URL) {
+    await grab('Metered', async () => {
+      const r = await fetch(process.env.METERED_TURN_URL, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
+  }
+  if (process.env.CF_TURN_KEY_ID && process.env.CF_TURN_API_TOKEN) {
+    await grab('Cloudflare', async () => {
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${process.env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(8000),
+        headers: { Authorization: `Bearer ${process.env.CF_TURN_API_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: 86400 }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      // browsers block port 53, so drop those URLs
+      return (data.iceServers ? [].concat(data.iceServers) : []).map((s) => ({
+        ...s, urls: [].concat(s.urls).filter((u) => !/:53(\?|$)/.test(u)),
+      })).filter((s) => s.urls.length);
+    });
+  }
+  const relayed = list.some((s) => [].concat(s.urls).some((u) => /^turns?:/.test(u)));
+  // only cache when the relay fetch worked, so a temporary failure is retried next time
+  if (relayed || !hasRelayConfig()) iceCache = { at: Date.now(), list };
   return list;
 }
 
@@ -83,7 +131,12 @@ app.use(express.json());
 app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: aiJudgeName() }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: aiJudgeName(), iceServers: iceServers() });
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: aiJudgeName(), iceServers: staticIceServers(), voiceRelay: hasRelayConfig() });
+});
+app.get('/api/ice', async (_req, res) => {
+  const list = await iceServers();
+  res.set('Cache-Control', 'no-store');
+  res.json({ iceServers: list, relay: list.some((s) => [].concat(s.urls).some((u) => /^turns?:/.test(u))) });
 });
 app.get('/api/rooms/:code', (req, res) => {
   const room = rooms.get(String(req.params.code).toUpperCase());

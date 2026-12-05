@@ -1384,6 +1384,21 @@
     }
     if (changed) renderVoice();
   }, 150);
+  // Remote speaking from WebRTC stats (more reliable on iPhone than routing remote audio through WebAudio)
+  setInterval(async () => {
+    if (!voice.on) return;
+    let changed = false;
+    for (const [sid, peer] of voice.peers) {
+      try {
+        const stats = await peer.pc.getStats();
+        let level = 0;
+        stats.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio' && typeof r.audioLevel === 'number') level = r.audioLevel; });
+        const speaking = level > 0.03;
+        if (speaking !== !!peer.speaking) { peer.speaking = speaking; changed = true; }
+      } catch { /* peer closing */ }
+    }
+    if (changed) renderVoice();
+  }, 300);
 
   async function voiceJoin() {
     if (voice.on || voice.joining) return;
@@ -1398,6 +1413,14 @@
       voice.joining = false;
       renderVoice();
       return toast('Microphone permission was blocked. Allow it in your browser settings.');
+    }
+    try {
+      const ice = await (await fetch('/api/ice')).json();
+      voice.ice = ice.iceServers;
+      voice.relay = ice.relay;
+    } catch {
+      voice.ice = META.iceServers;
+      voice.relay = false;
     }
     const res = await call('voice:join');
     voice.joining = false;
@@ -1431,7 +1454,7 @@
     renderVoice();
   }
   function makePeer(sid, initiator) {
-    const pc = new RTCPeerConnection({ iceServers: META.iceServers });
+    const pc = new RTCPeerConnection({ iceServers: voice.ice || META.iceServers });
     const peer = { pc, audio: null, pending: [], initiator };
     voice.peers.set(sid, peer);
     voice.stream.getTracks().forEach((t) => pc.addTrack(t, voice.stream));
@@ -1445,16 +1468,36 @@
         $('#voiceAudio').appendChild(peer.audio);
       }
       peer.audio.srcObject = stream;
-      peer.audio.play().catch(() => toast('Tap anywhere to hear voice chat'));
-      watchLevel(sid, stream);
+      peer.audio.play().catch(() => {
+        toast('Tap anywhere to hear voice chat');
+        document.addEventListener('pointerdown', () => peer.audio?.play().catch(() => {}), { once: true });
+      });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' && peer.initiator) {
-        pc.restartIce?.();
-        pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch(() => {});
+      const st = pc.connectionState;
+      if (st === 'connected') peer.failed = false;
+      if (st === 'failed') {
+        if (peer.initiator && !peer.restarted) {
+          peer.restarted = true;
+          pc.restartIce?.();
+          pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch(() => {});
+        } else markFailed();
       }
       renderVoice();
     };
+    function markFailed() {
+      if (peer.failed) return;
+      peer.failed = true;
+      const who = S?.members.find((m) => m.userId === (S.voice || []).find((v) => v.socketId === sid)?.userId)?.name || 'a player';
+      toast(voice.relay
+        ? `Voice couldn't connect to ${who}. Try leaving and rejoining voice.`
+        : `Voice couldn't connect to ${who}. Different networks need a relay server: the host should add one (see the README, "Voice chat").`);
+      renderVoice();
+    }
+    // Some browsers sit in "connecting" forever instead of reporting failure
+    setTimeout(() => {
+      if (voice.peers.get(sid) === peer && !['connected', 'closed'].includes(pc.connectionState)) markFailed();
+    }, 20000);
     if (initiator) {
       pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch((e) => console.warn('offer', e));
     }
@@ -1512,10 +1555,13 @@
     const chips = list.map((v) => {
       const m = who(v);
       const t = m?.team ? T.get(m.team) : null;
-      const speaking = voice.levels.get(v.socketId)?.speaking;
-      const connecting = voice.on && v.socketId !== voice.self && voice.peers.get(v.socketId)?.pc.connectionState !== 'connected';
+      const peer = voice.peers.get(v.socketId);
+      const speaking = v.socketId === voice.self ? voice.levels.get(v.socketId)?.speaking : peer?.speaking;
+      const failed = voice.on && peer?.failed;
+      const connecting = voice.on && v.socketId !== voice.self && !failed && peer?.pc.connectionState !== 'connected';
       const initials = esc((m?.name || '?').slice(0, 2).toUpperCase());
-      return `<span class="vavatar ${speaking ? 'speaking' : ''} ${connecting ? 'connecting' : ''}" title="${esc(m?.name || '')}${v.muted ? ' (muted)' : ''}" style="background:${t ? t.color : '#334'};color:${t ? t.text : '#fff'}">${initials}${v.muted ? '<i>🔇</i>' : ''}</span>`;
+      const stateTxt = failed ? ' (not connected)' : connecting ? ' (connecting)' : '';
+      return `<span class="vavatar ${speaking ? 'speaking' : ''} ${connecting ? 'connecting' : ''} ${failed ? 'failed' : ''}" title="${esc(m?.name || '')}${v.muted ? ' (muted)' : ''}${stateTxt}" style="background:${t ? t.color : '#334'};color:${t ? t.text : '#fff'}">${initials}${v.muted ? '<i>🔇</i>' : ''}</span>`;
     }).join('');
     if (!voice.on) {
       el.innerHTML = `<div class="voicebar"><button class="btn sm ${voice.joining ? '' : 'green'}" id="vJoin" ${voice.joining ? 'disabled' : ''}>🎙 ${voice.joining ? 'Joining…' : 'Join voice'}</button>${chips}</div>`;

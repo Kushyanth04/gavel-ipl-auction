@@ -99,15 +99,19 @@ Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are 
 | `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model id (copy one from AI Studio if needed) |
 | `ANTHROPIC_API_KEY` | (none) | Optional. Paid automatic Claude judge; used instead of Gemini when set |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model used for judging |
-| `ICE_SERVERS` | Google + Cloudflare STUN | JSON array of WebRTC ICE servers for voice (add TURN here) |
+| `METERED_TURN_URL` | (none) | Metered Open Relay credentials URL, makes voice work across networks |
+| `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN` | (none) | Cloudflare TURN key, alternative to Metered |
+| `ICE_SERVERS` | Cloudflare + Google STUN | JSON array of WebRTC ICE servers (advanced) |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | (none) | Simpler way to add one TURN server |
 
-### Voice chat on mobile data
-Voice connects directly between phones. That works on most Wi-Fi, but some mobile carriers block direct connections, and then that person hears nobody. A TURN relay fixes it. Metered's free Open Relay gives you credentials after sign-up; put them in `ICE_SERVERS` (copy the exact URLs from your dashboard; this is the shape):
+### Voice chat on mobile data / different networks
+Voice connects directly between phones. That works when everyone is on the same or a friendly Wi-Fi, but phones on mobile data or friends in different places usually need a TURN relay, otherwise the mic light blinks but nobody hears anybody. Pick one (both have free tiers):
 
-```
-ICE_SERVERS=[{"urls":"stun:stun.relay.metered.ca:80"},{"urls":["turn:global.relay.metered.ca:80","turn:global.relay.metered.ca:443","turns:global.relay.metered.ca:443?transport=tcp"],"username":"<user>","credential":"<pass>"}]
-```
+**Metered Open Relay (easiest):** sign up at metered.ca, open the Open Relay / TURN section, and copy your credentials URL, which looks like `https://<yourapp>.metered.live/api/v1/turn/credentials?apiKey=<key>`. Add it on Render as `METERED_TURN_URL`.
+
+**Cloudflare Realtime TURN:** in the Cloudflare dashboard go to Realtime → TURN, create a TURN key, and add `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN` on Render.
+
+The server fetches short-lived relay credentials and hands them to the browser when someone joins voice. In the voice bar, a dimmed avatar is still connecting and a red one could not connect.
 
 Voice is a full mesh, which is fine for a friend group (up to 12 people).
 
