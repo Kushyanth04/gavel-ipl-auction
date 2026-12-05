@@ -424,6 +424,14 @@ class Room {
     if (this.status !== 'auction') return;
     const wasPaused = this.paused;
     this.paused = false;
+    if (this.held === 'allDone') {
+      // "Keep going": everyone is back in the bidding until they tap I'm done again
+      this.done = {};
+      this.held = null;
+      this.addChat(null, 'Host kept the auction going. Everyone is back in; tap I\'m done again when you\'re finished.');
+      this.nextPlayer();
+      return;
+    }
     const c = this.current;
     if (c && c.phase === 'bidding') {
       c.endsAt = Date.now() + Math.max(c.remaining ?? c.duration, 3000);
