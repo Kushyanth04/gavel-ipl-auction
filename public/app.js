@@ -776,7 +776,19 @@
     bindHost(st);
     st.querySelectorAll('[data-bid]').forEach((b) => (b.onclick = () => call('bid', { amount: Number(b.dataset.bid) })));
     $('#passBtn') && ($('#passBtn').onclick = () => call('pass'));
-    $('#doneBtn') && ($('#doneBtn').onclick = () => call('done:toggle'));
+    $('#doneBtn') && ($('#doneBtn').onclick = async () => {
+      const mine = S.teams.find((t) => t.code === S.me.team);
+      const have = mine?.players?.length ?? 0;
+      const min = S.settings.minSquad;
+      if (mine && !mine.done && have < min) {
+        const short = have < 11
+          ? `You can't field a full XI yet, so you'll play short and get marked down hard.`
+          : `The judge will notice the thin bench, and you'll have fewer players to trade later.`;
+        const ok = await confirmBox(`Done with ${have} players?`, `The suggested minimum is ${min}. ${short} You'll auto-pass every player from here.`, 'Done anyway');
+        if (!ok) return;
+      }
+      call('done:toggle');
+    });
     tickTimer();
   }
 
