@@ -422,18 +422,20 @@
         <div>Purse: <b>${fmt(s.purse)}</b></div><div>Squad: <b>${s.minSquad}-${s.maxSquad}</b></div>
         <div>Overseas in squad: <b>${s.maxOverseas}</b></div><div>Overseas in XI: <b>${s.maxOverseasXI}</b></div>
         <div>No-bid timer: <b>${s.openTimer}s</b></div><div>After a bid: <b>${s.bidTimer}s +${s.warBonus}s per extra rival</b></div>
-        <div>Break between players: <b>${s.gap}s</b></div><div>Pool: <b>${s.poolSize}</b></div></div>`;
+        <div>Break between players: <b>${s.gap}s</b></div><div>Pool: <b>${s.poolSize === 'full' ? 'Full IPL 2027 list' : s.poolSize}</b></div>
+        <div>Uncapped sets: <b>${s.uncappedSets === false ? 'left out' : 'at the end'}</b></div></div>`;
       return;
     }
     const num = (k, label, step = 1) => `<label>${label}<input type="number" data-k="${k}" step="${step}" min="${META.limits[k][0]}" max="${META.limits[k][1]}" value="${s[k]}" /></label>`;
     box.innerHTML = `<div class="settings-grid">
       <label>Purse per team<select data-k="purse">${[6000, 8000, 10000, 12000, 15000, 20000].map((v) => `<option value="${v}" ${s.purse === v ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select></label>
-      <label>Player pool<select data-k="poolSize">${[['quick', 'Quick (120 players)'], ['standard', 'Standard (250 players)'], ['full', `Full library (${META.players.length} players)`]].map(([v, l]) => `<option value="${v}" ${s.poolSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Player pool<select data-k="poolSize">${[['full', `Full IPL 2027 list (${META.players.length} players)`], ['standard', 'Top 250 players'], ['quick', 'Top 120 players']].map(([v, l]) => `<option value="${v}" ${s.poolSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${num('maxSquad', 'Max squad')}${num('minSquad', 'Min squad (advisory)')}
       ${num('maxOverseas', 'Max overseas in squad')}${num('maxOverseasXI', 'Max overseas in XI')}
       ${num('openTimer', 'No-bid timer (s)')}${num('bidTimer', 'Timer after a bid (s)')}
       ${num('warBonus', 'Extra secs per rival bidder')}${num('gap', 'Break between players (s)')}
-      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets ? 'checked' : ''} style="width:auto" /> Shuffle players inside each set</label>
+      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets ? 'checked' : ''} style="width:auto" /> Shuffle players inside each set (set order never changes)</label>
+      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="uncappedSets" ${s.uncappedSets !== false ? 'checked' : ''} style="width:auto" /> Include uncapped sets (they come after every capped set)</label>
       </div><p class="small muted" style="margin:10px 0 0">If nobody bids, a player goes unsold after the no-bid timer. Each bid resets the clock; with 2+ teams fighting, it gets longer.</p>`;
     box.onchange = (e) => {
       const el = e.target.closest('[data-k]');
@@ -498,7 +500,18 @@
     if (body.dataset.kind === 'sets') morph(body, html);
     else body.innerHTML = html;
     body.dataset.kind = 'sets';
-    body.onclick = (e) => {
+    body.onclick = async (e) => {
+      const sk = e.target.closest('[data-skipsets]');
+      if (sk) {
+        e.preventDefault();
+        e.stopPropagation();
+        const names = JSON.parse(sk.dataset.skipsets);
+        const n = (S.sets || []).filter((x) => names.includes(x.name)).reduce((a, x) => a + x.ids.length, 0);
+        const what = names.length === 1 ? `<b>${esc(names[0])}</b>` : `all ${names.length} uncapped sets`;
+        const ok = await confirmBox('Skip ahead?', `${what} (${n} players) will be skipped and moved to the unsold list. Starred players can still come back in an accelerated round.`, 'Skip');
+        if (ok) call('host:dropSets', { sets: names });
+        return;
+      }
       const b = e.target.closest('[data-wish]');
       if (b && !b.disabled) call('wish:toggle', { playerId: Number(b.dataset.wish) });
     };
@@ -525,16 +538,21 @@
     }
     const total = sets.reduce((a, x) => a + x.ids.length, 0);
     html += `<p class="hint">${S.status === 'lobby'
-      ? `How the ${total} players will come up. Order inside a set is shuffled at the start if that rule is on.`
+      ? `How the ${total} players will come up. The set order is the same every game; only the order inside a set is shuffled if that rule is on.`
       : `${sets.length} set${sets.length === 1 ? '' : 's'} and ${total} players still to come.`}${S.me.team ? ' Tap a player to star him for later.' : ''}</p>`;
     const curSet = S.status === 'auction' && c ? c.set : null;
+    const canSkip = S.me.isHost && S.status === 'auction';
+    const uncappedLeft = sets.filter((x) => x.name.startsWith('Uncapped') && x.name !== curSet).map((x) => x.name);
+    if (canSkip && uncappedLeft.length > 1) {
+      html += `<div class="row" style="margin:-2px 0 10px"><button class="btn sm" data-skipsets='${esc(JSON.stringify(uncappedLeft))}'>Skip all ${uncappedLeft.length} uncapped sets</button></div>`;
+    }
     sets.forEach((st, i) => {
       const isRest = i === 0 && st.name === curSet;
       const isNext = (i === 0 && !isRest) || (i === 1 && sets[0].name === curSet);
       const open = ui.setOpen[st.name] ?? (i < 2);
       const tag = isRest ? '<span class="chip gold">Now</span>' : isNext ? '<span class="chip">Next</span>' : '';
       html += `<details class="set" data-set="${esc(st.name)}" data-key="set-${esc(st.name)}" ${open ? 'open' : ''}>
-        <summary><span class="set-name">${esc(st.name)}</span>${tag}<span class="spacer"></span><span class="set-count">${isRest ? `${st.ids.length} left` : `${st.ids.length} player${st.ids.length === 1 ? '' : 's'}`}</span></summary>
+        <summary><span class="set-name">${esc(st.name)}</span>${tag}<span class="spacer"></span><span class="set-count">${isRest ? `${st.ids.length} left` : `${st.ids.length} player${st.ids.length === 1 ? '' : 's'}`}</span>${canSkip && !isRest ? `<button class="set-skip" data-skipsets='${esc(JSON.stringify([st.name]))}'>Skip</button>` : ''}</summary>
         ${open ? `<div class="set-grid">${st.ids.map(setChip).join('')}</div>` : ''}</details>`;
     });
     return html + '</div>';
@@ -732,7 +750,7 @@
       <div class="player-hero" data-key="p${c.id}"><div>
         <div class="player-name">${esc(p.name)}</div>
         <div class="player-meta"><span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span><span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
-          ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.team2026 ? `<span class="chip">2026: ${p.team2026}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}</div>
+          ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}</div>
       </div>
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>
         <circle id="ring" data-live cx="66" cy="66" r="58" stroke="#FFB627" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="0"/></svg>

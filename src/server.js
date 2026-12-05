@@ -214,6 +214,7 @@ io.on('connection', (socket) => {
   handle('host:resume', () => needRoom().resume(userId));
   handle('host:skip', () => needRoom().skip(userId));
   handle('host:skipSet', () => needRoom().skipSet(userId));
+  handle('host:dropSets', ({ sets }) => needRoom().dropSets(userId, sets));
   handle('host:hammer', () => needRoom().hammer(userId));
   handle('host:accelerate', () => needRoom().accelerate(userId));
   handle('host:end', () => needRoom().endAuction(userId));

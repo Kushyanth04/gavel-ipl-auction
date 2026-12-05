@@ -198,6 +198,8 @@ class Room {
         if (POOL_SIZES[v] !== undefined) this.settings.poolSize = v;
       } else if (k === 'shuffleSets') {
         this.settings.shuffleSets = !!v;
+      } else if (k === 'uncappedSets') {
+        this.settings.uncappedSets = !!v;
       } else if (SETTING_LIMITS[k]) {
         const n = Math.round(Number(v));
         if (Number.isFinite(n)) {
@@ -471,6 +473,22 @@ class Room {
     this.addChat(null, `Host skipped the rest of "${set}" (${before - this.queue.length} players moved to unsold).`);
     if (c.phase === 'bidding') this.resolve('skip');
     else this.touch();
+  }
+  // Host drops whole upcoming sets (not the one being auctioned). Players go to the unsold list,
+  // so anyone starred can still come back in an accelerated round.
+  dropSets(userId, names) {
+    this.requireHost(userId);
+    if (this.status !== 'auction') throw new GameError('Auction is not running.');
+    const cur = this.current?.set;
+    const wanted = new Set((Array.isArray(names) ? names : []).map(String).filter((n) => n !== cur));
+    if (!wanted.size) throw new GameError('Pick a set that has not started yet.');
+    const dropped = this.queue.filter((q) => wanted.has(q.set)).map((q) => q.id);
+    if (!dropped.length) throw new GameError('Those sets are already done.');
+    this.queue = this.queue.filter((q) => !wanted.has(q.set));
+    for (const id of dropped) if (!this.unsold.includes(id) && !this.sold[id]) this.unsold.push(id);
+    const label = wanted.size === 1 ? `"${[...wanted][0]}"` : `${wanted.size} sets`;
+    this.addChat(null, `Host skipped ${label} (${dropped.length} players moved to unsold).`);
+    this.touch();
   }
   accelerate(userId) {
     this.requireHost(userId);
@@ -974,7 +992,7 @@ class Room {
   }
   // What the set order will look like, shown in the lobby before the auction starts
   setsPreview() {
-    const key = this.settings.poolSize;
+    const key = `${this.settings.poolSize}:${this.settings.uncappedSets !== false}`;
     if (this._previewKey !== key) {
       this._previewKey = key;
       this._preview = this.groupSets(buildQueue([...this.catalog.values()], { ...this.settings, shuffleSets: false }));

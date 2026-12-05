@@ -21,7 +21,8 @@ const DEFAULT_SETTINGS = {
   bidTimer: 6,           // seconds after a bid when only one team is bidding
   warBonus: 2,           // extra seconds per additional team in a bidding war (max 3 extra teams)
   gap: 3,                // break between players (seconds)
-  poolSize: 'standard',  // quick | standard | full
+  poolSize: 'full',      // quick | standard | full
+  uncappedSets: true,    // uncapped sets come after all capped ones; off leaves them out
   shuffleSets: true,
   maxOverseasXI: 4,
 };

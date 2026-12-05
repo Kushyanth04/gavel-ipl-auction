@@ -124,7 +124,9 @@ SQLite tables: `players` (seeded from `src/data/players.js` on every boot), `roo
 
 ## Editing the player pool
 
-`src/data/players.js` holds 555 players (236 capped, 319 uncapped), built from the official IPL 2026 auction list (role, bowling style, capped status and base price for 369 players) plus all 10 IPL 2026 squads, minus players who have retired from the IPL. Each row is `[name, country, role, bat, bowl, bowlType, batPosition, capped, basePrice, team2026]`. Well-known players are hand-rated; lesser-known domestic players get a modest default rating. Player ids are derived from the name, so adding or removing players never breaks saved rooms.
+`src/data/players.js` holds 466 players: everyone in IPL 2027. That is the 184 players retained or traded in by the 10 franchises (17 Nov 2026) plus the official 282-player auction list released on 3 Dec 2026, with its base prices and capped status. Players who retired (MS Dhoni) or opted out (Travis Head, Mitchell Starc, Jacob Bethell) are not in it, and neither is anyone released who missed the final auction list. Each row is `[name, country, role, bat, bowl, bowlType, batPosition, capped, basePrice, iplTeam]`. Well-known players are hand-rated; lesser-known domestic players get a modest default rating. Player ids are derived from the name, so adding or removing players never breaks saved rooms.
+
+The auction runs the full list by default in a fixed set order: two marquee sets, then every capped set (batters, all-rounders, keepers, fast bowlers, spinners, in rounds), then the uncapped sets last. Only the order inside a set is shuffled. The host can skip any upcoming set from the Sets tab, skip all uncapped sets in one tap, or leave uncapped sets out from the lobby.
 
 Sets follow the real auction order: two marquee sets, then rounds of capped batters, all-rounders, wicketkeepers, fast bowlers and spinners, each followed by the same five categories for uncapped players. Pool sizes: Quick (90 capped + 30 uncapped), Standard (170 + 80, the default) or the full library.
 

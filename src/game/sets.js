@@ -31,10 +31,12 @@ function choosePool(players, poolSize) {
   return [...capped.slice(0, size.capped), ...uncapped.slice(0, size.uncapped)];
 }
 
-// IPL-style order: marquee sets, then alternating rounds of capped and uncapped sets,
-// each round going batters -> all-rounders -> keepers -> fast bowlers -> spinners.
+// Fixed, predictable order so everyone knows what's coming: marquee sets, then every capped set
+// (rounds of batters -> all-rounders -> keepers -> fast bowlers -> spinners, best first), and the
+// uncapped sets last, where the host can skip them. Only the order inside a set is shuffled.
 function buildQueue(players, settings) {
-  const pool = choosePool(players, settings.poolSize);
+  let pool = choosePool(players, settings.poolSize);
+  if (settings.uncappedSets === false) pool = pool.filter((p) => p.capped);
   const capped = pool.filter((p) => p.capped).sort(byRating);
   const uncapped = pool.filter((p) => !p.capped).sort(byRating);
   const sets = [];
@@ -46,11 +48,10 @@ function buildQueue(players, settings) {
   const bucket = (list) => CATS.map((c) => ({ ...c, list: list.filter(c.test) }));
   const cb = bucket(capped);
   const ub = bucket(uncapped);
-  let round = 1;
-  while ([...cb, ...ub].some((b) => b.list.length)) {
-    for (const b of cb) if (b.list.length) sets.push({ name: `Capped ${b.label} ${round}`, players: b.list.splice(0, CAPPED_SET) });
-    for (const b of ub) if (b.list.length) sets.push({ name: `Uncapped ${b.label} ${round}`, players: b.list.splice(0, UNCAPPED_SET) });
-    round++;
+  for (const [buckets, label, size] of [[cb, 'Capped', CAPPED_SET], [ub, 'Uncapped', UNCAPPED_SET]]) {
+    for (let round = 1; buckets.some((b) => b.list.length); round++) {
+      for (const b of buckets) if (b.list.length) sets.push({ name: `${label} ${b.label} ${round}`, players: b.list.splice(0, size) });
+    }
   }
   const queue = [];
   for (const s of sets) {
