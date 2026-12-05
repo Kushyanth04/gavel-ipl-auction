@@ -225,7 +225,9 @@ class Room {
     this.requireHost(userId);
     if (this.status !== 'lobby') throw new GameError('Auction already started.');
     if (this.claimedTeams.length < 1) throw new GameError('At least one team needs an owner.');
-    this.queue = buildQueue([...this.catalog.values()], this.settings);
+    // the order everyone saw in the lobby is the order they get
+    this.queue = [...this.plannedQueue()];
+    this._previewKey = null;
     this.totalInPool = this.queue.length;
     this.status = 'auction';
     for (const t of this.claimedTeams) this.wishlists[t] = this.wishlists[t] || [];
@@ -992,14 +994,27 @@ class Room {
     }
     return out;
   }
-  // What the set order will look like, shown in the lobby before the auction starts
-  setsPreview() {
-    const key = `${this.settings.poolSize}:${this.settings.uncappedSets !== false}`;
+  // The auction order is drawn in the lobby (and redrawn when pool settings change or the host
+  // reshuffles), so the Sets tab shows exactly what's coming
+  plannedQueue() {
+    const key = `${this.settings.poolSize}:${this.settings.uncappedSets !== false}:${this.settings.shuffleSets !== false}`;
     if (this._previewKey !== key) {
       this._previewKey = key;
-      this._preview = this.groupSets(buildQueue([...this.catalog.values()], { ...this.settings, shuffleSets: false }));
+      this._planned = buildQueue([...this.catalog.values()], this.settings);
+      this._preview = this.groupSets(this._planned);
     }
+    return this._planned;
+  }
+  setsPreview() {
+    this.plannedQueue();
     return this._preview;
+  }
+  reshuffle(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'lobby') throw new GameError('The order is locked once the auction starts.');
+    this._previewKey = null;
+    this.addChat(null, 'Host reshuffled the auction order.');
+    this.touch();
   }
   wishCounts() {
     const counts = {};

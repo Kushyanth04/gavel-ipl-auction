@@ -434,7 +434,7 @@
       ${num('maxOverseas', 'Max overseas in squad')}${num('maxOverseasXI', 'Max overseas in XI')}
       ${num('openTimer', 'No-bid timer (s)')}${num('bidTimer', 'Timer after a bid (s)')}
       ${num('warBonus', 'Extra secs per rival bidder')}${num('gap', 'Break between players (s)')}
-      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets ? 'checked' : ''} style="width:auto" /> Shuffle players inside each set (set order never changes)</label>
+      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets !== false ? 'checked' : ''} style="width:auto" /> Mix it up: shuffle the set order and the players in each set (off = classic fixed order)</label>
       <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="uncappedSets" ${s.uncappedSets !== false ? 'checked' : ''} style="width:auto" /> Include uncapped sets (they come after every capped set)</label>
       </div><p class="small muted" style="margin:10px 0 0">If nobody bids, a player goes unsold after the no-bid timer. Each bid resets the clock; with 2+ teams fighting, it gets longer.</p>`;
     box.onchange = (e) => {
@@ -501,13 +501,14 @@
     else body.innerHTML = html;
     body.dataset.kind = 'sets';
     body.onclick = async (e) => {
+      if (e.target.closest('#reshuffleBtn')) { call('host:reshuffle'); return; }
       const sk = e.target.closest('[data-skipsets]');
       if (sk) {
         e.preventDefault();
         e.stopPropagation();
         const names = JSON.parse(sk.dataset.skipsets);
         const n = (S.sets || []).filter((x) => names.includes(x.name)).reduce((a, x) => a + x.ids.length, 0);
-        const what = names.length === 1 ? `<b>${esc(names[0])}</b>` : `all ${names.length} uncapped sets`;
+        const what = names.length === 1 ? `<b>${esc(names[0])}</b>` : `the other ${names.length} uncapped sets`;
         const ok = await confirmBox('Skip ahead?', `${what} (${n} players) will be skipped and moved to the unsold list. Starred players can still come back in an accelerated round.`, 'Skip');
         if (ok) call('host:dropSets', { sets: names });
         return;
@@ -538,13 +539,18 @@
     }
     const total = sets.reduce((a, x) => a + x.ids.length, 0);
     html += `<p class="hint">${S.status === 'lobby'
-      ? `How the ${total} players will come up. The set order is the same every game; only the order inside a set is shuffled if that rule is on.`
+      ? (S.settings.shuffleSets !== false
+        ? `This game's order for ${total} players. A marquee set opens, every capped set has a star or two, a few well-known uncapped sets are mixed in after the first 3 capped sets, and the rest of the uncapped come last.`
+        : `The classic order for ${total} players: marquee, then rounds of batters, all-rounders, keepers, pacers and spinners, with well-known uncapped sets in between and the rest of the uncapped last.`)
       : `${sets.length} set${sets.length === 1 ? '' : 's'} and ${total} players still to come.`}${S.me.team ? ' Tap a player to star him for later.' : ''}</p>`;
     const curSet = S.status === 'auction' && c ? c.set : null;
     const canSkip = S.me.isHost && S.status === 'auction';
-    const uncappedLeft = sets.filter((x) => x.name.startsWith('Uncapped') && x.name !== curSet).map((x) => x.name);
+    const uncappedLeft = sets.filter((x) => /Uncapped/.test(x.name) && !/Uncapped stars/.test(x.name) && x.name !== curSet).map((x) => x.name);
     if (canSkip && uncappedLeft.length > 1) {
-      html += `<div class="row" style="margin:-2px 0 10px"><button class="btn sm" data-skipsets='${esc(JSON.stringify(uncappedLeft))}'>Skip all ${uncappedLeft.length} uncapped sets</button></div>`;
+      html += `<div class="row" style="margin:-2px 0 10px"><button class="btn sm" data-skipsets='${esc(JSON.stringify(uncappedLeft))}'>Skip the other ${uncappedLeft.length} uncapped sets</button></div>`;
+    }
+    if (S.me.isHost && S.status === 'lobby' && S.settings.shuffleSets !== false) {
+      html += `<div class="row" style="margin:-2px 0 10px"><button class="btn sm" id="reshuffleBtn">🔀 Reshuffle the order</button></div>`;
     }
     sets.forEach((st, i) => {
       const isRest = i === 0 && st.name === curSet;
