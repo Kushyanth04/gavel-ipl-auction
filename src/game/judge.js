@@ -65,12 +65,7 @@ Reply with ONLY a JSON object, no prose, in exactly this shape:
       "verdict": "<2-3 sentences>"
     }
   ],
-  "ranking": ["<team code best to worst>"],
-  "awards": [
-    { "title": "Steal of the auction", "detail": "<player, team, price, why>" },
-    { "title": "Most expensive regret", "detail": "<...>" },
-    { "title": "Smartest Impact Player call", "detail": "<...>" }
-  ]
+  "ranking": ["<team code best to worst>"]
 }`;
 }
 

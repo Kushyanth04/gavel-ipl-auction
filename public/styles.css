@@ -402,3 +402,49 @@ a.btn { text-decoration: none; color: inherit; }
 .drag-src { opacity: .3; }
 .drag-ghost { position: fixed; z-index: 200; pointer-events: none; margin: 0; background: var(--panel-2); border: 1px solid var(--amber); border-radius: 14px; box-shadow: 0 18px 34px -12px rgba(0,0,0,.75); transform: scale(1.02); }
 .drop-line { height: 4px; margin: 3px 6px; border-radius: 4px; background: var(--amber); box-shadow: 0 0 10px rgba(255, 182, 39, .6); }
+
+/* RTM */
+.chip.rtm { background: rgba(255,182,39,.14); color: var(--amber); border-color: rgba(255,182,39,.45); }
+.rtm-box { display: flex; align-items: center; gap: 14px; margin: 14px 22px 0; padding: 14px 16px; border-radius: var(--r-md); border: 1px solid rgba(255,182,39,.55); background: rgba(255,182,39,.08); }
+.rtm-title { font-weight: 800; font-size: 20px; color: var(--amber); }
+
+/* retention */
+.prow.kept { border-color: rgba(255,182,39,.5); background: rgba(255,182,39,.06); }
+
+/* standings */
+.standings { margin-top: 14px; }
+.table-wrap { overflow-x: auto; }
+table.pts { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.pts th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.pts td { padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.pts td:last-child, table.pts th:last-child { text-align: right; }
+table.pts tr.lead td { background: rgba(255,182,39,.07); }
+table.pts tr.lead td:last-child b { color: var(--amber); }
+table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+
+/* awards */
+.awards-h { font-size: 24px; margin: 22px 0 10px; }
+.awards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }
+@media (max-width: 520px) { .awards { grid-template-columns: 1fr 1fr; gap: 8px; } .award.pad { padding: 12px; } .award-player { font-size: 16px; } .award-title { font-size: 12.5px; } }
+.award-top { display: flex; align-items: center; gap: 8px; }
+.award-ico { font-size: 22px; }
+.award-title { font-weight: 700; color: var(--amber); font-size: 14px; }
+.award-player { font-weight: 800; font-size: 20px; margin-top: 6px; line-height: 1.2; }
+.post-card.champion h2 { font-stretch: 112%; }
+
+/* reactions */
+#reactBar { position: fixed; right: 12px; bottom: 70px; z-index: 41; }
+#reactBar .react-fab { width: 48px; height: 48px; border-radius: 50%; font-size: 24px; background: rgba(15,44,34,.94); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+#reactBar .react-tray { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 28px; background: rgba(15,44,34,.96); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+#reactBar .react-tray button { width: 42px; height: 42px; border-radius: 50%; font-size: 22px; background: transparent; }
+#reactBar .react-tray button:hover { background: var(--panel-2); }
+#reactBar .react-hide, #reactBar .react-x { font-size: 16px !important; color: var(--muted); }
+#reactBar.cool .react-tray button[data-r]:not(.react-hide):not(.react-x) { opacity: .35; }
+#reactFloat { position: fixed; right: 70px; bottom: 120px; z-index: 39; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+.rbubble { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px; background: rgba(15,44,34,.9); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: rise 3.2s ease-out forwards; }
+.rbubble .re { font-size: 26px; line-height: 1; }
+.rbubble .rn { font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 6px; background: var(--panel-2); }
+.rbubble .rc { font-size: 13px; font-weight: 800; color: var(--amber); }
+@keyframes rise { 0% { opacity: 0; transform: translateY(14px); } 10% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-46px); } }
+@media (prefers-reduced-motion: reduce) { .rbubble { animation: none; } }
+@media (max-width: 520px) { #reactBar { right: 8px; bottom: 64px; } #reactFloat { right: 62px; } }

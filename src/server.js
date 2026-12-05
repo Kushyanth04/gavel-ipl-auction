@@ -7,6 +7,7 @@ const store = require('./db');
 const { PLAYERS } = require('./data/players');
 const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
+const REACTIONS = ['🔥', '😂', '💸', '😱', '👏', '🤡'];
 const { LineupError } = require('./game/lineup');
 const { judgeTeams, builtinJudge, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
 
@@ -205,6 +206,22 @@ io.on('connection', (socket) => {
   handle('team:pick', ({ team }) => needRoom().pickTeam(userId, team ?? null));
   handle('settings:update', (patch) => needRoom().updateSettings(userId, patch));
   handle('chat', ({ text }) => needRoom().addChat(userId, text));
+  // Emoji reactions: relayed live, never stored. One per person every 2 seconds.
+  let lastReact = 0;
+  handle('react', ({ emoji }) => {
+    const r = needRoom();
+    if (!REACTIONS.includes(emoji)) throw new GameError('Unknown reaction.');
+    const now = Date.now();
+    if (now - lastReact < 2000) return { throttled: true };
+    lastReact = now;
+    const m = r.members.get(userId);
+    io.to(`room:${r.code}`).emit('react', { emoji, userId, name: m?.name || '', team: m?.team || null });
+  });
+  handle('host:retention', () => needRoom().startRetention(userId));
+  handle('retain:toggle', ({ playerId }) => needRoom().toggleRetain(userId, playerId));
+  handle('retain:ready', () => needRoom().toggleRetainReady(userId));
+  handle('host:season2', () => needRoom().startSeason2(userId));
+  handle('rtm:decide', ({ use }) => needRoom().rtmDecide(userId, use));
   handle('auction:start', () => needRoom().startAuction(userId));
   handle('bid', ({ amount }) => needRoom().bid(userId, amount));
   handle('pass', () => needRoom().pass(userId));

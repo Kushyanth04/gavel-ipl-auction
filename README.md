@@ -130,6 +130,21 @@ The auction runs the full list by default. One marquee set of the biggest names 
 
 Sets follow the real auction order: two marquee sets, then rounds of capped batters, all-rounders, wicketkeepers, fast bowlers and spinners, each followed by the same five categories for uncapped players. Pool sizes: Quick (90 capped + 30 uncapped), Standard (170 + 80, the default) or the full library.
 
+
+## Campaign: two seasons in one room
+
+- Every verdict pays campaign points by rank: 10, 7, 5, 4, 3, 2, 1. The results page shows a standings table with a column per verdict.
+- After Season 1 ends (mega auction, plus trades and mini auction if the room voted for them), the host chooses: **Season 2 with retention + RTM**, a **fresh mega auction** (points reset), or **end game**.
+- **Retention:** each owner keeps 2 to 4 of their players. Capped retentions cost ₹18 / 14 / 11 / 8 Cr in pick order, uncapped ₹4 Cr, taken off the Season 2 purse. Anyone who doesn't lock in keeps their 2 most expensive players.
+- **RTM:** each team gets 6 minus its retentions as Right to Match cards. When a player you let go is about to be sold to someone else in the Season 2 mega auction, you get 10 seconds to match the winning bid and take him back.
+- Season 2 runs like Season 1. When it ends, the team with the most points is the campaign champion and the host can start a new campaign or end the game. Two seasons max per campaign.
+
+## Extras
+
+- **Awards** on every results page: best pick of the auction, most overpaid, biggest bidding war, Moneyball (best score per crore) and best Impact Player call, each with the owner, team, player and a one-line reason.
+- **Emoji reactions:** tap 😀 (bottom right) to send 🔥 😂 💸 😱 👏 🤡. One per person every 2 seconds, repeats stack into a counter, max 6 on screen, and 🙈 hides them.
+- **Team card:** "Share my team card" on the results page makes an image of your XI, score, rank and points, ready for WhatsApp (shares on phones, downloads on desktop).
+
 ## Project layout
 
 ```

@@ -67,4 +67,16 @@ function fmtLakhs(l) {
   return `₹${l} L`;
 }
 
-module.exports = { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, increment, nextBid, fmtLakhs };
+// Two-season campaign in one room: points per verdict by rank, then retention + RTM before season 2
+const CAMPAIGN = {
+  seasons: 2,
+  points: [10, 7, 5, 4, 3, 2, 1],
+  retainMin: 2,
+  retainMax: 4,
+  slabs: [1800, 1400, 1100, 800], // lakhs, 1st..4th capped retention
+  uncappedRetain: 400,
+  rtmTotal: 6,                    // RTM cards = 6 - players retained
+  rtmSecs: 10,
+};
+
+module.exports = { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, increment, nextBid, fmtLakhs };
