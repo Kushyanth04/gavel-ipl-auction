@@ -2,8 +2,8 @@
 process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
 const { PLAYERS } = require('../src/data/players');
 const { TEAMS, DEFAULT_SETTINGS } = require('../src/game/constants');
-const { autoLineup } = require('../src/game/lineup');
-const { judgeTeams, buildPrompt } = require('../src/game/judge');
+const { autoLineup, validateLineup } = require('../src/game/lineup');
+const { judgeTeams, buildPrompt, builtinJudge } = require('../src/game/judge');
 
 const pick = (names) => names.map((n) => ({ ...PLAYERS.find((p) => p.name === n), price: 200 }));
 const sqA = pick(['Virat Kohli', 'Shubman Gill', 'Rishabh Pant', 'Hardik Pandya', 'Jasprit Bumrah', 'Kuldeep Yadav', 'Rashid Khan', 'Travis Head', 'Axar Patel', 'Arshdeep Singh', 'Mohammed Siraj', 'Rinku Singh', 'Trent Boult']);
@@ -74,6 +74,19 @@ global.fetch = async (url, opts) => {
   process.env.GEMINI_API_KEY = '';
   const none = await judgeTeams(entries, DEFAULT_SETTINGS);
   if (none.judge !== 'offline') throw new Error('no key should be offline');
+  // wicketkeeper + venue fit
+  for (const e of entries) {
+    if (!e.lineup.wk || !e.lineup.xi.includes(e.lineup.wk)) throw new Error('auto lineup has no WK for ' + e.team.code);
+    let threw = false;
+    try { validateLineup({ ...e.lineup, wk: null }, e.squad, DEFAULT_SETTINGS, true); } catch { threw = true; }
+    if (!threw) throw new Error('submit without WK should fail');
+  }
+  const bj = (await builtinJudge(entries)).result;
+  for (const t of bj.teams) {
+    if (typeof t.conditions !== 'number' || !t.venueNote) throw new Error('builtin missing venue fit ' + JSON.stringify(t));
+    console.log(`  ${t.team} pitches ${t.conditions}/10: ${t.venueNote}`);
+  }
+  if (!/Chepauk/.test(buildPrompt(entries, DEFAULT_SETTINGS)) || !/"conditions"/.test(buildPrompt(entries, DEFAULT_SETTINGS))) throw new Error('prompt lacks venues');
   console.log(buildPrompt(entries, DEFAULT_SETTINGS).split('\n').slice(14, 34).join('\n'));
   console.log('\nJUDGE TESTS OK  (model:', captured.model + ')');
 })().catch((e) => { console.error(e); process.exit(1); });

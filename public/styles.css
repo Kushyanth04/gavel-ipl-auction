@@ -374,3 +374,18 @@ textarea:focus { outline: none; border-color: var(--amber); }
 a.btn { text-decoration: none; color: inherit; }
 .vavatar.failed { border-color: var(--ball); box-shadow: 0 0 0 3px rgba(215,38,61,.35); }
 .vavatar.failed::after { content: '!'; position: absolute; top: -6px; right: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--ball); color: #fff; font: 800 10px/14px var(--wide); text-align: center; }
+
+/* drag to reorder */
+.xi-slot.can-drag { grid-template-columns: 26px 22px 1fr auto; }
+.xi-slot .drag { width: 26px; height: 34px; display: grid; place-items: center; color: var(--faint); font-size: 18px; border-radius: 8px; cursor: grab; touch-action: none; }
+.xi-slot .drag:hover { color: var(--text); background: var(--panel-2); }
+.xi-slot.dragging { position: relative; z-index: 5; border-color: var(--amber); background: var(--panel-2); box-shadow: 0 12px 26px -10px rgba(0,0,0,.7); }
+.xi-slot.dragging .drag { cursor: grabbing; color: var(--amber); }
+@media (max-width: 520px) {
+  .xi-slot { gap: 6px; padding: 8px 8px; }
+  .xi-slot.can-drag { grid-template-columns: 24px 18px minmax(0,1fr) auto; }
+  .xi-slot .n { font-size: 16px; }
+  .xi-slot .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xi-tools { gap: 2px; }
+  .xi-tools button { padding: 6px 6px; font-size: 11.5px; }
+}

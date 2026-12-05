@@ -12,6 +12,7 @@ function describePlayer(p, lineup) {
   const tags = [];
   if (p.id === lineup.captain) tags.push('C');
   if (p.id === lineup.vc) tags.push('VC');
+  if (p.id === lineup.wk) tags.push('WK');
   const bowl = p.bowlType && p.bowl >= 40 ? `, bowls ${BOWL_NAMES[p.bowlType]}` : '';
   return `${p.name}${tags.length ? ` (${tags.join(', ')})` : ''} - ${ROLE_NAMES[p.role]}${bowl}, ${p.countryName}${p.overseas ? ' [OS]' : ''}${p.capped ? '' : ', uncapped'}, bought for ${fmtLakhs(p.price)}`;
 }
@@ -37,11 +38,12 @@ function buildPrompt(entries, settings) {
 Judge which team would most likely win an IPL season. Use your real knowledge of these cricketers' T20 ability, roles and recent form. Weigh:
 - Batting: powerplay intent, middle-overs control, finishing, depth, left/right mix.
 - Bowling: powerplay, middle overs and death options, pace/spin balance, at least five or six genuine overs-bowlers.
-- Balance and structure: a proper keeper, sensible batting order, roles not duplicated, overseas slots used on match-winners.
+- Balance and structure: the player marked WK keeps wicket (is he a real keeper?), sensible batting order, roles not duplicated, overseas slots used on match-winners.
+- Conditions: an IPL season is played across very different venues. Rate how well this XI travels: flat decks with short boundaries (Chinnaswamy, Wankhede, Hyderabad), slow and turning pitches (Chepauk, Ekana, Kotla late in the season), pace and bounce (Mullanpur, Dharamsala, Guwahati), big grounds (Eden at night, Ahmedabad, Jaipur), and heavy dew in night games. A side that only works on one kind of pitch should score lower here than an XI with answers everywhere.
 - Impact Player: does the preferred substitute cover a real gap (extra bowler or batter) and is it legal under the overseas cap?
 - Captaincy and leadership choice.
 - Minor: bench depth for injuries, value for money.
-Penalise clear structural problems (no keeper, fewer than five bowlers, too few players). Be fair, specific and a little playful; friends will read this together.
+Penalise clear structural problems (no real keeper, fewer than five bowlers, too few players). Be fair, specific and a little playful; friends will read this together.
 
 TEAMS:
 ${entries.map(teamBlock).join('\n\n')}
@@ -55,7 +57,8 @@ Reply with ONLY a JSON object, no prose, in exactly this shape:
     {
       "team": "<team code>",
       "score": <0-100 overall>,
-      "batting": <0-10>, "bowling": <0-10>, "balance": <0-10>, "impact": <0-10>, "captaincy": <0-10>,
+      "batting": <0-10>, "bowling": <0-10>, "balance": <0-10>, "conditions": <0-10>, "impact": <0-10>, "captaincy": <0-10>,
+      "venueNote": "<one sentence: where this XI thrives and where it struggles>",
       "strengths": ["<short>", "<short>"],
       "weaknesses": ["<short>", "<short>"],
       "keyPlayer": "<player name>",
@@ -90,6 +93,8 @@ function normalise(result, entries) {
       batting: clamp(t.batting, 0, 10),
       bowling: clamp(t.bowling, 0, 10),
       balance: clamp(t.balance, 0, 10),
+      conditions: t.conditions == null ? null : clamp(t.conditions, 0, 10),
+      venueNote: String(t.venueNote || ''),
       impact: clamp(t.impact, 0, 10),
       captaincy: clamp(t.captaincy, 0, 10),
       strengths: (t.strengths || []).slice(0, 4).map(String),
@@ -135,6 +140,41 @@ async function claudeJudge(entries, settings) {
 }
 
 // ---------- offline scorer ----------
+// How the XI copes across IPL venue types. Rewards answers everywhere over one-pitch sides.
+const VENUES = {
+  flat: { name: 'flat', eg: 'Chinnaswamy or Wankhede' },
+  slow: { name: 'slow, turning', eg: 'Chepauk or Ekana' },
+  pace: { name: 'pace-and-bounce', eg: 'Mullanpur or Dharamsala' },
+  big: { name: 'big-ground', eg: 'Ahmedabad or Eden at night' },
+};
+function venueFit(xi) {
+  const c = (n) => Math.max(0, Math.min(10, n));
+  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+  const spin = xi.filter((p) => p.bowlType === 'S' && p.bowl >= 65).length;
+  const pace = xi.filter((p) => p.bowlType === 'P' && p.bowl >= 65).length;
+  const topPace = xi.filter((p) => p.bowlType === 'P').map((p) => p.bowl).sort((a, b) => b - a)[0] || 0;
+  const top = avg(xi.slice(0, 3).map((p) => p.bat));
+  const middle = avg(xi.slice(3, 6).map((p) => p.bat));
+  const lower = avg(xi.slice(5, 8).map((p) => p.bat));
+  const short = Math.max(0, 11 - xi.length);
+  const fit = {
+    flat: c(lower / 10 + (topPace >= 82 ? 1.5 : topPace >= 72 ? 0.5 : -1) - short),
+    slow: c(2.5 + Math.min(spin, 2) * 2.5 + (middle >= 72 ? 2.5 : middle >= 62 ? 1 : 0) - short),
+    pace: c(2.5 + Math.min(pace, 3) * 1.8 + (top >= 75 ? 2 : top >= 65 ? 1 : 0) - short),
+    big: c(3 + Math.min(spin, 2) * 1.5 + Math.min(pace, 2) * 1 + (top >= 72 ? 1 : 0) - short),
+  };
+  const vals = Object.values(fit);
+  const score = c(0.6 * avg(vals) + 0.4 * Math.min(...vals));
+  const sorted = Object.entries(fit).sort((a, b) => b[1] - a[1]);
+  const best = VENUES[sorted[0][0]];
+  const worst = VENUES[sorted[sorted.length - 1][0]];
+  const even = sorted[0][1] - sorted[sorted.length - 1][1] < 1.5;
+  const note = even && score >= 6.5 ? 'Travels well: has answers on flat decks, turners and seaming pitches alike.'
+    : even ? 'Short of answers everywhere: no venue type really suits this XI.'
+    : `Most at home on ${best.name} pitches like ${best.eg}; most exposed on ${worst.name} tracks like ${worst.eg}.`;
+  return { score, fit, note, worst: worst.name };
+}
+
 function heuristicTeam(e) {
   const byId = new Map(e.squad.map((p) => [p.id, p]));
   const xi = e.lineup.xi.map((id) => byId.get(id)).filter(Boolean);
@@ -153,7 +193,9 @@ function heuristicTeam(e) {
   const strengths = [];
   const weaknesses = [];
   let balance = 10;
-  if (!xi.some((p) => p.role === 'WK')) { balance -= 2; weaknesses.push('No specialist keeper in the XI'); }
+  const keeper = byId.get(e.lineup.wk);
+  if (!keeper || !xi.includes(keeper)) { balance -= 2; weaknesses.push('Nobody named as wicketkeeper'); }
+  else if (keeper.role !== 'WK') { balance -= 1.5; weaknesses.push(`${keeper.name} keeping is a gamble`); }
   if (bowlingOptions < 5) { balance -= 2 * (5 - bowlingOptions); weaknesses.push(`Only ${bowlingOptions} real bowling options`); }
   if (!xi.some((p) => p.bowlType === 'S' && p.bowl >= 65)) { balance -= 1; weaknesses.push('No quality spinner'); }
   if (!xi.some((p) => p.bowlType === 'P' && p.bowl >= 65)) { balance -= 1; weaknesses.push('No quality pacer'); }
@@ -169,7 +211,11 @@ function heuristicTeam(e) {
   const captaincy = cap ? Math.min(10, cap.rating / 10 + (cap.rating >= 85 ? 0.5 : 0)) : 0;
   const batting = Math.min(10, batScore / 10);
   const bowling = Math.min(10, bowlScore / 10);
-  const score = Math.round(batting * 3.5 + bowling * 3.5 + balance * 1.5 + impactScore * 0.8 + captaincy * 0.7);
+  const venues = venueFit(xi);
+  const conditions = venues.score;
+  const score = Math.round(batting * 3.2 + bowling * 3.2 + balance * 1.4 + conditions * 1.0 + impactScore * 0.6 + captaincy * 0.6);
+  if (conditions >= 8) strengths.push('Suits every kind of pitch');
+  if (conditions < 5.5) weaknesses.push(`Struggles on ${venues.worst} pitches`);
   const star = [...xi].sort((a, b) => b.rating - a.rating)[0];
   if (batting >= 8.3) strengths.push('Elite batting firepower');
   if (bowling >= 8.3) strengths.push('Elite bowling unit');
@@ -181,6 +227,8 @@ function heuristicTeam(e) {
     batting: Math.round(batting),
     bowling: Math.round(bowling),
     balance: Math.round(balance),
+    conditions: Math.round(conditions),
+    venueNote: venues.note,
     impact: Math.round(impactScore),
     captaincy: Math.round(captaincy),
     strengths: strengths.slice(0, 3),
@@ -199,7 +247,7 @@ function heuristicJudge(entries) {
   return {
     winner: w.team,
     headline: `${w.team} take the title on paper with ${w.score} points.`,
-    summary: 'Scored by the built-in judge from player ratings for batting, bowling, balance, Impact Player and captaincy. For a full written verdict, the host can use "Judge with my Claude / ChatGPT".',
+    summary: 'Scored by the built-in judge from player ratings for batting, bowling, balance, fit across IPL pitch types, Impact Player and captaincy. For a full written verdict, the host can use "Judge with my Claude / ChatGPT".',
     teams,
     ranking: teams.map((t) => t.team),
     awards: [

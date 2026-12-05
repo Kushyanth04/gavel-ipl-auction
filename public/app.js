@@ -835,6 +835,8 @@
     const t = S.teams.find((x) => x.code === code);
     return t ? t.players.map((s) => ({ ...P.get(s.id), price: s.price })) : [];
   }
+  // No ratings on this screen: auto-pick goes by roles and by what you paid in the auction
+  const isBowler = (p) => p.role === 'BOWL' || p.role === 'AR';
   function autoPick(squad) {
     const max = S.settings.maxOverseasXI;
     const picked = [];
@@ -846,16 +848,18 @@
       if (p.overseas) os++;
       return true;
     };
-    const byR = [...squad].sort((a, b) => b.rating - a.rating);
-    for (const k of byR.filter((p) => p.role === 'WK')) if (add(k)) break;
-    let nb = picked.filter((p) => p.bowl >= 60).length;
-    for (const b of [...squad].filter((p) => p.bowl >= 60).sort((a, b) => b.bowl - a.bowl)) { if (nb >= 5) break; if (add(b)) nb++; }
-    for (const p of byR) add(p);
+    const byPrice = [...squad].sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
+    for (const k of byPrice.filter((p) => p.role === 'WK')) if (add(k)) break;
+    let nb = picked.filter(isBowler).length;
+    for (const b of byPrice.filter(isBowler)) { if (nb >= 5) break; if (add(b)) nb++; }
+    for (const p of byPrice) add(p);
     const order = { top: 0, mid: 1, fin: 2, tail: 3 };
-    const xi = [...picked].sort((a, b) => order[a.batPos] - order[b.batPos] || b.bat - a.bat).map((p) => p.id);
-    const lead = [...picked].sort((a, b) => b.rating - a.rating);
-    const impact = byR.filter((p) => !xi.includes(p.id) && (os < max || !p.overseas)).slice(0, 5).map((p) => p.id);
-    return { xi, impact, captain: lead[0]?.id ?? null, vc: lead[1]?.id ?? null };
+    const roleOrder = { BAT: 0, WK: 1, AR: 2, BOWL: 3 };
+    const xi = [...picked].sort((a, b) => order[a.batPos] - order[b.batPos] || roleOrder[a.role] - roleOrder[b.role]).map((p) => p.id);
+    const lead = [...picked].sort((a, b) => b.price - a.price);
+    const wk = (picked.find((p) => p.role === 'WK') || picked.find((p) => p.role === 'BAT') || picked[0])?.id ?? null;
+    const impact = byPrice.filter((p) => !xi.includes(p.id) && (os < max || !p.overseas)).slice(0, 5).map((p) => p.id);
+    return { xi, impact, captain: lead[0]?.id ?? null, vc: lead[1]?.id ?? null, wk };
   }
   function lineupChecks(d, squad) {
     const byId = new Map(squad.map((p) => [p.id, p]));
@@ -864,18 +868,20 @@
     const allOs = squad.filter((p) => p.overseas).length;
     const need = Math.min(11, squad.length - allOs + Math.min(allOs, S.settings.maxOverseasXI));
     const os = xi.filter((p) => p.overseas).length;
-    const bowlers = xi.filter((p) => p.bowl >= 60).length;
+    const bowlers = xi.filter(isBowler).length;
     const max = S.settings.maxOverseasXI;
+    const keeper = byId.get(d.wk);
     return [
       { ok: xi.length === need, hard: true, t: `${xi.length}/${need} in the XI${need < 11 ? ' (short squad)' : ''}` },
       { ok: os <= max, hard: true, t: `${os}/${max} overseas in XI` },
       { ok: !(os >= max && imp.some((p) => p.overseas)), hard: true, t: os >= max ? 'Impact subs must be Indian (XI has max overseas)' : 'Overseas impact sub allowed' },
       { ok: !!d.captain && (xi.length < 2 || !!d.vc), hard: true, t: 'Captain and vice-captain picked' },
-      { ok: xi.some((p) => p.role === 'WK'), t: 'Specialist keeper in XI' },
-      { ok: bowlers >= 5, t: `${bowlers} bowling options (want 5+)` },
-      { ok: xi.some((p) => p.bowlType === 'S' && p.bowl >= 65), t: 'Quality spinner' },
-      { ok: xi.some((p) => p.bowlType === 'P' && p.bowl >= 65), t: 'Quality pacer' },
-      { ok: xi.some((p) => p.batPos === 'fin' && p.bat >= 70), t: 'Proven finisher' },
+      { ok: !!keeper || xi.length === 0, hard: true, t: 'Wicketkeeper picked (WK)' },
+      { ok: !keeper || keeper.role === 'WK', t: keeper && keeper.role !== 'WK' ? `${keeper.name} is a part-time keeper` : 'Specialist keeper' },
+      { ok: bowlers >= 5, t: `${bowlers} bowlers and all-rounders (want 5+)` },
+      { ok: xi.some((p) => isBowler(p) && p.bowlType === 'S'), t: 'A spin option' },
+      { ok: xi.some((p) => isBowler(p) && p.bowlType === 'P'), t: 'A pace option' },
+      { ok: xi.some((p) => p.batPos === 'fin'), t: 'A finisher in the order' },
       { ok: imp.length > 0, t: 'At least one Impact Player sub' },
     ];
   }
@@ -891,20 +897,24 @@
   }
 
   function renderBuilding() {
+    if (ui.dragging) return; // don't rebuild the list under someone's finger
     const fresh = setView('building', `${topbar('<span id="hostJudge"></span>')}<div class="page"><div class="builder">
       <div class="card pad"><div class="row"><h2 style="font-size:26px">Your squad</h2><div class="spacer"></div><button class="btn sm" id="autoBtn">✨ Auto-pick</button></div>
         <p class="small muted" style="margin:4px 0 10px">Tap <b>XI</b> to add to the Playing XI in batting order, <b>IP</b> for an Impact Player sub.</p><div id="squadList"></div></div>
-      <div class="card pad"><h2 style="font-size:26px">Playing XI${S.stage === 'mini' ? ' <span class="chip gold" style="vertical-align:middle">After trades + mini auction</span>' : ''}</h2><p class="small muted" style="margin:4px 0 10px">Batting order top to bottom. C = captain, VC = vice-captain.</p>
+      <div class="card pad"><h2 style="font-size:26px">Playing XI${S.stage === 'mini' ? ' <span class="chip gold" style="vertical-align:middle">After trades + mini auction</span>' : ''}</h2><p class="small muted" style="margin:4px 0 10px">Batting order top to bottom. Drag ⠿ to move a player. C = captain, VC = vice-captain, WK = wicketkeeper.</p>
         <div id="xiList"></div><div class="section-title">Impact Player subs (first is your preferred)</div><div id="impList"></div></div>
       <div class="col-checks"><div class="card pad"><h2 style="font-size:24px">Checklist</h2><div class="checks" id="checks" style="margin:10px 0 14px"></div><div id="submitArea"></div></div>
         <div class="card pad" style="margin-top:14px"><h2 style="font-size:22px;margin-bottom:6px">Teams</h2><div id="subStatus"></div><div id="judgePanel" style="margin-top:14px"></div><div id="judgeErr"></div></div>
         <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>
       </div></div>`);
-    if (fresh) bindTopbar();
+    if (fresh) {
+      bindTopbar();
+      $('.builder').addEventListener('pointerdown', onDragStart);
+    }
     if (S.status === 'judging') {
       $('#hostJudge').innerHTML = '';
       $('.builder').innerHTML = `<div class="card pad" style="grid-column:1/-1;text-align:center;padding:60px 20px"><div style="font-size:56px;animation:pulse 1.2s infinite">⚖️</div>
-        <h2 style="font-size:40px;margin:10px 0">The judge is deliberating…</h2><p class="muted">Weighing batting depth, bowling attacks, balance, Impact Player calls and captaincy for every team.</p></div>`;
+        <h2 style="font-size:40px;margin:10px 0">The judge is deliberating…</h2><p class="muted">Weighing batting, bowling, balance, how each XI handles different IPL pitches, Impact Player calls and captaincy.</p></div>`;
       view = 'judging';
       return;
     }
@@ -945,20 +955,21 @@
     }
     const squad = squadOf(team);
     const serverLu = S.myLineup || { xi: [], impact: [], captain: null, vc: null };
-    const sig = JSON.stringify([serverLu.xi, serverLu.impact, serverLu.captain, serverLu.vc, serverLu.submitted]);
+    const sig = JSON.stringify([serverLu.xi, serverLu.impact, serverLu.captain, serverLu.vc, serverLu.wk, serverLu.submitted]);
     if (!ui.draft || (ui.draftSig !== sig && serverLu.submitted)) {
-      ui.draft = { xi: [...serverLu.xi], impact: [...serverLu.impact], captain: serverLu.captain, vc: serverLu.vc };
+      ui.draft = { xi: [...serverLu.xi], impact: [...serverLu.impact], captain: serverLu.captain, vc: serverLu.vc, wk: serverLu.wk ?? null };
     }
     ui.draftSig = sig;
     const locked = !!serverLu.submitted;
     const d = ui.draft;
     const byId = new Map(squad.map((p) => [p.id, p]));
 
-    $('#squadList').innerHTML = squad.length ? [...squad].sort((a, b) => b.rating - a.rating).map((p) => {
+    const roleOrder = { BAT: 0, WK: 1, AR: 2, BOWL: 3 };
+    $('#squadList').innerHTML = squad.length ? [...squad].sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || b.price - a.price).map((p) => {
       const inXi = d.xi.includes(p.id);
       const inImp = d.impact.includes(p.id);
       return `<div class="prow" style="grid-template-columns:22px 1fr auto auto">
-        <span>${roleIcon(p)}</span><div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="sub">${roleLabel(p)} · ${p.rating} · ${fmt(p.price)}</div></div>
+        <span>${roleIcon(p)}</span><div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="sub">${roleLabel(p)} · ${fmt(p.price)}</div></div>
         ${p.overseas ? '<span class="chip os">OS</span>' : '<span></span>'}
         <span class="xi-tools"><button class="${inXi ? 'on' : ''}" data-act="xi" data-id="${p.id}" ${locked ? 'disabled' : ''}>XI</button><button class="${inImp ? 'on' : ''}" data-act="imp" data-id="${p.id}" ${locked ? 'disabled' : ''}>IP</button></span></div>`;
     }).join('') : '<p class="muted">You didn\'t buy anyone. Brave strategy.</p>';
@@ -967,18 +978,19 @@
     const need = Math.min(11, squad.length - allOs + Math.min(allOs, S.settings.maxOverseasXI));
     let xiHtml = d.xi.map((id, i) => {
       const p = byId.get(id);
-      return `<div class="xi-slot"><span class="n">${i + 1}</span><div style="min-width:0"><div class="nm" style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="sub small muted">${roleLabel(p)}</div></div>
-        <span class="xi-tools">${locked ? '' : `<button data-act="up" data-id="${id}">↑</button><button data-act="down" data-id="${id}">↓</button>`}
-        <button class="${d.captain === id ? 'on' : ''}" data-act="c" data-id="${id}" ${locked ? 'disabled' : ''}>C</button><button class="${d.vc === id ? 'on' : ''}" data-act="vc" data-id="${id}" ${locked ? 'disabled' : ''}>VC</button>
-        ${locked ? '' : `<button data-act="xi" data-id="${id}">✕</button>`}</span></div>`;
+      return `<div class="xi-slot ${locked ? '' : 'can-drag'}" data-id="${id}" data-key="x${id}">${locked ? '' : '<button class="drag" data-drag aria-label="Drag to move">⠿</button>'}<span class="n">${i + 1}</span>
+        <div style="min-width:0"><div class="nm" style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="sub small muted">${roleLabel(p)}</div></div>
+        <span class="xi-tools"><button class="${d.captain === id ? 'on' : ''}" data-act="c" data-id="${id}" ${locked ? 'disabled' : ''}>C</button><button class="${d.vc === id ? 'on' : ''}" data-act="vc" data-id="${id}" ${locked ? 'disabled' : ''}>VC</button><button class="${d.wk === id ? 'on' : ''}" data-act="wk" data-id="${id}" ${locked ? 'disabled' : ''}>WK</button>
+        ${locked ? '' : `<button data-act="xi" data-id="${id}" aria-label="Remove">✕</button>`}</span></div>`;
     }).join('');
-    for (let i = d.xi.length; i < need; i++) xiHtml += `<div class="xi-slot empty"><span class="n">${i + 1}</span><span>Empty slot</span><span></span></div>`;
+    for (let i = d.xi.length; i < need; i++) xiHtml += `<div class="xi-slot empty" data-key="e${i}"><span class="n">${i + 1}</span><span>Empty slot</span><span></span></div>`;
     morph($('#xiList'), xiHtml);
-    $('#impList').innerHTML = d.impact.length ? d.impact.map((id, i) => {
+    morph($('#impList'), d.impact.length ? d.impact.map((id, i) => {
       const p = byId.get(id);
-      return `<div class="xi-slot"><span class="n">${i === 0 ? '⭐' : i + 1}</span><div><div style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="small muted">${roleLabel(p)}</div></div>
-        <span class="xi-tools">${locked ? '' : `<button data-act="iup" data-id="${id}">↑</button><button data-act="imp" data-id="${id}">✕</button>`}</span></div>`;
-    }).join('') : '<p class="small muted">No impact subs yet (up to 5).</p>';
+      return `<div class="xi-slot ${locked ? '' : 'can-drag'}" data-id="${id}" data-key="i${id}">${locked ? '' : '<button class="drag" data-drag aria-label="Drag to move">⠿</button>'}<span class="n">${i === 0 ? '⭐' : i + 1}</span>
+        <div><div style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="small muted">${roleLabel(p)}</div></div>
+        <span class="xi-tools">${locked ? '' : `<button data-act="imp" data-id="${id}" aria-label="Remove">✕</button>`}</span></div>`;
+    }).join('') : '<p class="small muted">No impact subs yet (up to 5).</p>');
 
     const checks = lineupChecks(d, squad);
     $('#checks').innerHTML = checks.map((c) => `<div class="check"><span class="i">${c.ok ? '✅' : c.hard ? '❌' : '⚠️'}</span><span class="${c.ok ? '' : 'muted'}">${c.t}</span></div>`).join('');
@@ -1003,6 +1015,7 @@
           d.xi = d.xi.filter((x) => x !== id);
           if (d.captain === id) d.captain = null;
           if (d.vc === id) d.vc = null;
+          if (d.wk === id) d.wk = null;
         } else {
           if (d.xi.length >= 11) return toast('XI is full. Remove someone first.');
           if (p.overseas && osInXi >= S.settings.maxOverseasXI) return toast(`Max ${S.settings.maxOverseasXI} overseas in the XI.`);
@@ -1017,17 +1030,12 @@
             d.xi = d.xi.filter((x) => x !== id);
             if (d.captain === id) d.captain = null;
             if (d.vc === id) d.vc = null;
+            if (d.wk === id) d.wk = null;
           }
           d.impact.push(id);
         }
-      } else if (act === 'up' || act === 'down') {
-        const i = d.xi.indexOf(id);
-        const j = act === 'up' ? i - 1 : i + 1;
-        if (j < 0 || j >= d.xi.length) return;
-        [d.xi[i], d.xi[j]] = [d.xi[j], d.xi[i]];
-      } else if (act === 'iup') {
-        const i = d.impact.indexOf(id);
-        if (i > 0) [d.impact[i - 1], d.impact[i]] = [d.impact[i], d.impact[i - 1]];
+      } else if (act === 'wk') {
+        d.wk = d.wk === id ? null : id;
       } else if (act === 'c') {
         d.captain = d.captain === id ? null : id;
         if (d.vc === id) d.vc = null;
@@ -1038,6 +1046,57 @@
       saveDraft();
       renderBuilding();
     };
+  }
+
+  // Drag the ⠿ handle to reorder the XI or the Impact subs (works with touch and mouse)
+  function onDragStart(e) {
+    const h = e.target.closest('[data-drag]');
+    if (!h || S.myLineup?.submitted) return;
+    const slot = h.closest('.xi-slot');
+    const list = slot.parentElement;
+    e.preventDefault();
+    ui.dragging = true;
+    slot.classList.add('dragging');
+    try { h.setPointerCapture(e.pointerId); } catch { /* fine */ }
+    const renumber = () => [...list.querySelectorAll('.xi-slot:not(.empty) > .n')].forEach((n, i) => {
+      n.textContent = list.id === 'impList' && i === 0 ? '⭐' : String(i + 1);
+    });
+    const move = (ev) => {
+      const y = ev.clientY;
+      const items = [...list.querySelectorAll('.xi-slot:not(.empty)')].filter((x) => x !== slot);
+      let before = null;
+      for (const it of items) {
+        const r = it.getBoundingClientRect();
+        if (y < r.top + r.height / 2) { before = it; break; }
+      }
+      // Move the other rows around the dragged one; moving the dragged row itself would drop the pointer capture
+      const order = [...items];
+      const at = before ? order.indexOf(before) : order.length;
+      order.splice(at, 0, slot);
+      const cur = [...list.querySelectorAll('.xi-slot:not(.empty)')];
+      if (order.some((el, i) => el !== cur[i])) {
+        for (let i = 0; i < at; i++) list.insertBefore(order[i], slot);
+        for (let i = order.length - 1; i > at; i--) list.insertBefore(order[i], slot.nextSibling);
+      }
+      renumber();
+      if (y < 70) window.scrollBy(0, -14);
+      else if (y > innerHeight - 70) window.scrollBy(0, 14);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      slot.classList.remove('dragging');
+      const ids = [...list.querySelectorAll('.xi-slot:not(.empty)')].map((x) => Number(x.dataset.id));
+      if (list.id === 'xiList') ui.draft.xi = ids;
+      else ui.draft.impact = ids;
+      ui.dragging = false;
+      saveDraft();
+      renderBuilding();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   // ---------- judge with your own AI app (copy / paste) ----------
@@ -1123,13 +1182,14 @@
           <div class="row">${teamBadge(t.team)}<b>${esc(team.owner?.name || '')}</b></div>
           <div class="row" style="align-items:flex-end;margin-top:8px"><div class="score">${t.score}</div><div class="muted" style="margin-bottom:8px">/ 100</div>
           ${delta != null ? `<span class="chip ${delta > 0 ? 'green' : delta < 0 ? 'red' : ''}" style="margin-bottom:10px">mega ${before} → ${delta > 0 ? '+' : ''}${delta}</span>` : ''}</div>
-          <div class="sub-bars">${sub('Batting', t.batting)}${sub('Bowling', t.bowling)}${sub('Balance', t.balance)}${sub('Impact', t.impact)}${sub('Captain', t.captaincy)}</div>
+          <div class="sub-bars">${sub('Batting', t.batting)}${sub('Bowling', t.bowling)}${sub('Balance', t.balance)}${t.conditions != null ? sub('Pitches', t.conditions) : ''}${sub('Impact', t.impact)}${sub('Captain', t.captaincy)}</div>
           ${t.verdict ? `<p style="margin:8px 0">${esc(t.verdict)}</p>` : ''}
+          ${t.venueNote ? `<p class="small" style="margin:6px 0"><span class="muted">Across venues:</span> ${esc(t.venueNote)}</p>` : ''}
           ${t.strengths?.length ? `<div class="section-title">Strengths</div><ul>${t.strengths.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${t.weaknesses?.length ? `<div class="section-title">Weaknesses</div><ul>${t.weaknesses.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${t.keyPlayer ? `<p class="small"><span class="muted">Key player:</span> <b>${esc(t.keyPlayer)}</b></p>` : ''}
           <details><summary class="small muted" style="cursor:pointer">Playing XI${l.auto ? ' (auto-picked)' : ''}</summary>
-            <ol style="font-size:13.5px;padding-left:20px">${l.xi.map((id) => `<li>${esc(P.get(id).name)}${id === l.captain ? ' (C)' : ''}${id === l.vc ? ' (VC)' : ''}</li>`).join('')}</ol>
+            <ol style="font-size:13.5px;padding-left:20px">${l.xi.map((id) => `<li>${esc(P.get(id).name)}${id === l.captain ? ' (C)' : ''}${id === l.vc ? ' (VC)' : ''}${id === l.wk ? ' (WK)' : ''}</li>`).join('')}</ol>
             <div class="small"><span class="muted">Impact subs:</span> ${l.impact.map((id, k) => `${k === 0 ? '⭐ ' : ''}${esc(P.get(id).name)}`).join(', ') || 'none'}</div></details>
         </div>`;
       }).join('')}</div>
@@ -1225,7 +1285,7 @@
     }
     const mySquad = squadOf(me).sort((a, b) => b.price - a.price);
     morph($('#mySquad'), mySquad.map((p) => `<div class="prow" style="grid-template-columns:22px 1fr auto auto"><span>${roleIcon(p)}</span>
-      <div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="sub">${roleLabel(p)} · ${p.rating} · ${fmt(p.price)}</div></div>
+      <div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="sub">${roleLabel(p)} · ${fmt(p.price)}</div></div>
       ${p.overseas ? '<span class="chip os">OS</span>' : '<span></span>'}<button class="btn sm red" data-release="${p.id}">Release</button></div>`).join('') || '<p class="muted">Empty squad.</p>');
     const myRel = S.log.filter((l) => l.type === 'released' && l.team === me && S.released.includes(l.id) && !S.teams.some((t) => t.players.some((x) => x.id === l.id)));
     const seen = new Set();

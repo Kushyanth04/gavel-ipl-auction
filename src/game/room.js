@@ -32,7 +32,7 @@ class Room {
     this.round = 'main';
     this.log = [];            // [{ type, id, team, price, ts }]
     this.chat = [];
-    this.lineups = {};        // team -> { xi, impact, captain, vc, submitted }
+    this.lineups = {};        // team -> { xi, impact, captain, vc, wk, submitted }
     this.result = null;
     this.judgeError = null;
     // post-mega flow

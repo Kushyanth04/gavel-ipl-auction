@@ -26,6 +26,7 @@ function validateLineup(input, squad, settings, strict) {
   let captain = xi.includes(Number(input?.captain)) ? Number(input.captain) : null;
   let vc = xi.includes(Number(input?.vc)) ? Number(input.vc) : null;
   if (vc === captain) vc = null;
+  const wk = xi.includes(Number(input?.wk)) ? Number(input.wk) : null;
 
   if (strict) {
     const need = xiSize(squad, settings);
@@ -37,8 +38,9 @@ function validateLineup(input, squad, settings, strict) {
     }
     if (!captain) throw new LineupError('Choose a captain.');
     if (xi.length > 1 && !vc) throw new LineupError('Choose a vice-captain.');
+    if (xi.length && !wk) throw new LineupError('Choose a wicketkeeper (tap WK).');
   }
-  return { xi, impact, captain, vc };
+  return { xi, impact, captain, vc, wk };
 }
 
 function battingOrder(players) {
@@ -73,7 +75,8 @@ function autoLineup(squad, settings) {
   const lead = [...picked].sort((a, b) => b.rating - a.rating);
   const fullOs = os >= max;
   const impact = byRating.filter((p) => !xi.includes(p.id) && (!fullOs || !p.overseas)).slice(0, 5).map((p) => p.id);
-  return { xi, impact, captain: lead[0]?.id ?? null, vc: lead[1]?.id ?? null };
+  const keeper = picked.find((p) => p.role === 'WK') || [...picked].sort((a, b) => b.bat - a.bat)[0];
+  return { xi, impact, captain: lead[0]?.id ?? null, vc: lead[1]?.id ?? null, wk: keeper?.id ?? null };
 }
 
 module.exports = { xiSize, validateLineup, autoLineup, LineupError, battingOrder };
