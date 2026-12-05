@@ -8,7 +8,7 @@ const { PLAYERS } = require('./data/players');
 const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
 const { LineupError } = require('./game/lineup');
-const { judgeTeams } = require('./game/judge');
+const { judgeTeams, buildPrompt, parseReply, hasApiKey } = require('./game/judge');
 
 const PORT = Number(process.env.PORT) || 3000;
 // WebRTC ICE servers for voice chat. STUN works on most Wi-Fi; add a TURN server for
@@ -80,10 +80,10 @@ console.log(`Restored ${rooms.size} room(s)`);
 
 // ---------- HTTP ----------
 app.use(express.json());
-app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: !!process.env.ANTHROPIC_API_KEY }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: hasApiKey() }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: !!process.env.ANTHROPIC_API_KEY, iceServers: iceServers() });
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: hasApiKey(), iceServers: iceServers() });
 });
 app.get('/api/rooms/:code', (req, res) => {
   const room = rooms.get(String(req.params.code).toUpperCase());
@@ -172,6 +172,8 @@ io.on('connection', (socket) => {
   });
   handle('lineup:save', ({ lineup, submit }) => needRoom().saveLineup(userId, lineup, submit));
   handle('lineup:unsubmit', () => needRoom().unsubmit(userId));
+  handle('host:judgePrompt', () => ({ prompt: needRoom().judgePrompt(userId, buildPrompt) }));
+  handle('host:judgeManual', ({ text }) => needRoom().judgeManual(userId, text, parseReply));
   handle('host:judge', () => {
     const r = needRoom();
     r.judge(userId, judgeTeams).catch((e) => console.error('judge', e));
@@ -235,7 +237,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 server.listen(PORT, () => {
-  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'offline scorer'})`);
+  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${hasApiKey() ? 'on' : 'built-in scorer + copy/paste'})`);
 });
 
 module.exports = { app, server, rooms };

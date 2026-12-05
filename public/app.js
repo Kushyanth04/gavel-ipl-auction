@@ -899,7 +899,7 @@
       <div class="card pad"><h2 style="font-size:26px">Playing XI${S.stage === 'mini' ? ' <span class="chip gold" style="vertical-align:middle">After trades + mini auction</span>' : ''}</h2><p class="small muted" style="margin:4px 0 10px">Batting order top to bottom. C = captain, VC = vice-captain.</p>
         <div id="xiList"></div><div class="section-title">Impact Player subs (first is your preferred)</div><div id="impList"></div></div>
       <div class="col-checks"><div class="card pad"><h2 style="font-size:24px">Checklist</h2><div class="checks" id="checks" style="margin:10px 0 14px"></div><div id="submitArea"></div></div>
-        <div class="card pad" style="margin-top:14px"><h2 style="font-size:22px;margin-bottom:6px">Teams</h2><div id="subStatus"></div><div id="judgeErr"></div></div>
+        <div class="card pad" style="margin-top:14px"><h2 style="font-size:22px;margin-bottom:6px">Teams</h2><div id="subStatus"></div><div id="judgePanel" style="margin-top:14px"></div><div id="judgeErr"></div></div>
         <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>
       </div></div>`);
     if (fresh) bindTopbar();
@@ -912,16 +912,24 @@
     }
     const team = S.me.team;
     const mine = S.teams.find((t) => t.code === team);
-    $('#hostJudge').innerHTML = S.me.isHost ? `<button class="btn sm" id="reopenBtn">Reopen auction</button> <button class="btn gold" id="judgeBtn">⚖️ Judge the teams</button>` : '';
-    if ($('#judgeBtn')) {
-      $('#judgeBtn').onclick = async () => {
+    $('#hostJudge').innerHTML = S.me.isHost ? `<button class="btn sm" id="reopenBtn">Reopen auction</button>` : '';
+    $('#reopenBtn') && ($('#reopenBtn').onclick = async () => {
+      if (await confirmBox('Reopen the auction?', 'Goes back to the auction so you can run an accelerated round from starred players.', 'Reopen')) call('host:reopen');
+    });
+    const judgePanel = $('#judgePanel');
+    if (S.me.isHost) {
+      morph(judgePanel, META.aiJudge
+        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge the teams</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button>`
+        : `<button class="btn gold block" id="chatJudgeBtn">🤖 Judge with my Claude / ChatGPT</button><button class="btn sm block" id="judgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>
+           <p class="hint">Your own AI app gives the full verdict for free with your subscription. The built-in scorer is instant but simpler.</p>`);
+      const pendingOk = async () => {
         const pending = S.teams.filter((t) => t.owner && t.count && !t.lineupSubmitted).map((t) => t.code);
-        if (pending.length && !(await confirmBox('Judge now?', `${pending.join(', ')} haven't submitted. Their saved draft (or an auto-picked XI) will be used.`, 'Judge now'))) return;
-        call('host:judge');
+        return !pending.length || confirmBox('Judge now?', `${pending.join(', ')} haven't submitted. Their saved draft (or an auto-picked XI) will be used.`, 'Judge now');
       };
-      $('#reopenBtn').onclick = async () => {
-        if (await confirmBox('Reopen the auction?', 'Goes back to the auction so you can run an accelerated round from starred players.', 'Reopen')) call('host:reopen');
-      };
+      $('#judgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge'); };
+      $('#chatJudgeBtn').onclick = async () => { if (await pendingOk()) openChatJudge(); };
+    } else {
+      morph(judgePanel, '<p class="hint">The host runs the judge once everyone has submitted.</p>');
     }
     $('#subStatus').innerHTML = S.teams.filter((t) => t.owner).map((t) => `<div class="member">${teamBadge(t.code)}<span class="grow">${esc(t.owner.name)}</span>
       <span class="small muted">${t.count} players</span>${t.lineupSubmitted ? '<span class="chip green">Submitted</span>' : '<span class="chip">Building</span>'}</div>`).join('');
@@ -1033,6 +1041,49 @@
     };
   }
 
+  // ---------- judge with your own AI app (copy / paste) ----------
+  function openChatJudge() {
+    const root = $('#modal-root');
+    root.innerHTML = `<div class="modal-back"><div class="modal card wide">
+      <h3>Judge with your own AI app</h3>
+      <p class="hint" style="margin-top:0">Uses your Claude or ChatGPT subscription, so it costs nothing extra.</p>
+      <ol class="mini-steps">
+        <li><b>Copy the judging prompt.</b> It has every team's XI, Impact subs and prices.
+          <div class="row" style="margin-top:8px"><button class="btn sm gold" id="cpPrompt">Copy prompt</button><span class="small muted" id="cpState"></span></div>
+          <textarea id="promptBox" class="hide" rows="4" readonly></textarea></li>
+        <li><b>Paste it into a new chat.</b>
+          <div class="row wrap" style="margin-top:8px"><a class="btn sm" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a><a class="btn sm" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a></div></li>
+        <li><b>Copy its whole reply and paste it here.</b>
+          <textarea id="replyBox" rows="6" placeholder='{ "winner": "CSK", ... }' style="margin-top:8px"></textarea></li>
+      </ol>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="cjCancel">Cancel</button><button class="btn gold" id="cjSubmit">Show results</button></div>
+    </div></div>`;
+    root.onclick = null;
+    const close = () => { root.innerHTML = ''; };
+    $('#cjCancel').onclick = close;
+    $('#cpPrompt').onclick = async () => {
+      const res = await call('host:judgePrompt');
+      if (!res.ok) return;
+      const box = $('#promptBox');
+      box.value = res.prompt;
+      try {
+        await navigator.clipboard.writeText(res.prompt);
+        $('#cpState').textContent = 'Copied. Now paste it into a new chat.';
+      } catch {
+        box.classList.remove('hide');
+        box.focus();
+        box.select();
+        $('#cpState').textContent = 'Select all of this text and copy it.';
+      }
+    };
+    $('#cjSubmit').onclick = async () => {
+      const text = $('#replyBox').value.trim();
+      if (!text) return toast('Paste the reply from Claude or ChatGPT first');
+      const res = await call('host:judgeManual', { text });
+      if (res.ok) close();
+    };
+  }
+
   // ---------- results ----------
   function renderResults() {
     const r = S.result;
@@ -1061,7 +1112,7 @@
         <h1>${esc(w.name)}</h1><div class="muted">Owned by <b style="color:var(--text)">${esc(w.owner?.name || '')}</b></div>
         ${mega && mega.winner !== r.winner ? `<p class="small" style="color:var(--gold2)">New champion! ${esc(mega.winner)} won the mega auction round.</p>` : ''}
         ${r.headline ? `<p style="font-size:18px;font-weight:600">${esc(r.headline)}</p>` : ''}<p>${esc(r.summary)}</p>
-        <p class="small muted" style="margin-top:14px">${r.judge && r.judge.startsWith('claude') ? `Judged by Claude (${esc(r.judge.split(':')[1] || '')})` : 'Judged by the offline scorer'}</p>
+        <p class="small muted" style="margin-top:14px">${r.judge && r.judge.startsWith('claude') ? `Judged by Claude (${esc(r.judge.split(':')[1] || '')})` : r.judge === 'manual' ? "Judged by the host's AI app" : 'Judged by the built-in scorer'}</p>
       </div>
       ${r.awards?.length ? `<div class="awards" style="margin:14px 0">${r.awards.map((a) => `<div class="card pad"><div class="section-title" style="margin-top:0;color:var(--gold)">${esc(a.title)}</div><div>${esc(a.detail)}</div></div>`).join('')}</div>` : ''}
       <div class="rank-grid">${r.teams.map((t, i) => {

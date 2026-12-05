@@ -212,11 +212,23 @@ function bot(name) {
     const ok = await x.call('lineup:save', { lineup: x.state.myLineup, submit: true });
     assert(ok.ok, 'mini lineup ' + ok.error);
   }
-  assert((await a.call('host:judge')).ok, 'judge mini');
+  // mini verdict via the copy/paste flow (host's own Claude/ChatGPT app)
+  const notHostPrompt = await b.call('host:judgePrompt');
+  assert(!notHostPrompt.ok, 'only host gets the prompt');
+  const pr = await a.call('host:judgePrompt');
+  assert(pr.ok && pr.prompt.includes('Reply with ONLY a JSON object'), 'prompt returned');
+  const bad = await a.call('host:judgeManual', { text: 'sorry I cannot help' });
+  assert(!bad.ok, 'garbage reply rejected');
+  const owned = a.state.teams.filter((t) => t.owner && t.count).map((t) => t.code);
+  const reply = 'Here you go:\n```json\n' + JSON.stringify({ winner: owned[1], headline: 'h', summary: 's',
+    teams: owned.map((t, i) => ({ team: t, score: 70 + i * 5, batting: 7, bowling: 7, balance: 7, impact: 7, captaincy: 7, strengths: [], weaknesses: [], keyPlayer: '', verdict: 'v' })),
+    awards: [] }) + '\n```';
+  assert((await a.call('host:judgeManual', { text: reply })).ok, 'manual judge accepted');
   const t4 = Date.now();
   while (a.state.status !== 'results' && Date.now() - t4 < 60000) await sleep(200);
   assert(a.state.final && a.state.stage === 'mini' && a.state.megaResult, 'final mini results with mega comparison');
-  console.log('MINI WINNER', a.state.result.winner, 'mega winner was', a.state.megaResult.winner);
+  assert(a.state.result.judge === 'manual', 'manual judge label');
+  console.log('MINI WINNER (pasted verdict)', a.state.result.winner, 'mega winner was', a.state.megaResult.winner);
   // restart same room
   assert((await a.call('host:restart')).ok, 'restart');
   await sleep(200);

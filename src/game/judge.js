@@ -199,7 +199,7 @@ function heuristicJudge(entries) {
   return {
     winner: w.team,
     headline: `${w.team} take the title on paper with ${w.score} points.`,
-    summary: 'Scored by the offline judge using player ratings for batting, bowling, balance, Impact Player and captaincy. Add an ANTHROPIC_API_KEY on the server for a full AI verdict.',
+    summary: 'Scored by the built-in judge from player ratings for batting, bowling, balance, Impact Player and captaincy. For a full written verdict, the host can use "Judge with my Claude / ChatGPT".',
     teams,
     ranking: teams.map((t) => t.team),
     awards: [
@@ -209,8 +209,18 @@ function heuristicJudge(entries) {
   };
 }
 
+// Real Anthropic keys start with "sk-"; anything else (blank, "none") means no AI judge
+function hasApiKey() {
+  return /^sk-/.test(process.env.ANTHROPIC_API_KEY || '');
+}
+
+// For the copy/paste flow: the host's own Claude or ChatGPT app writes the reply
+function parseReply(text, entries) {
+  return normalise(extractJson(text), entries);
+}
+
 async function judgeTeams(entries, settings) {
-  if (process.env.ANTHROPIC_API_KEY) {
+  if (hasApiKey()) {
     try {
       return { result: await claudeJudge(entries, settings), judge: `claude:${MODEL}` };
     } catch (e) {
@@ -223,4 +233,4 @@ async function judgeTeams(entries, settings) {
   return { result: heuristicJudge(entries), judge: 'offline' };
 }
 
-module.exports = { judgeTeams, buildPrompt, heuristicJudge };
+module.exports = { judgeTeams, buildPrompt, heuristicJudge, parseReply, hasApiKey };

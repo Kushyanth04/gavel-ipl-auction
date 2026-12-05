@@ -1,5 +1,5 @@
 // Checks the Claude judge path with a mocked API response, plus the prompt text.
-process.env.ANTHROPIC_API_KEY = 'test-key';
+process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
 const { PLAYERS } = require('../src/data/players');
 const { TEAMS, DEFAULT_SETTINGS } = require('../src/game/constants');
 const { autoLineup } = require('../src/game/lineup');

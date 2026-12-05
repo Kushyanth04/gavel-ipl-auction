@@ -764,14 +764,11 @@ class Room {
     this.addChat(null, 'Host reopened the auction. Star players for an accelerated round.');
     this.touch();
   }
-  async judge(userId, judgeFn) {
-    this.requireHost(userId);
-    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+  // Locks every team's lineup (auto-picking for anyone who didn't submit) and returns judge input
+  buildJudgeEntries() {
     const teams = this.claimedTeams.filter((t) => this.squad(t).length > 0);
     if (!teams.length) throw new GameError('Nobody bought anyone!');
-    this.status = 'judging';
-    this.judgeError = null;
-    const entries = teams.map((t) => {
+    return teams.map((t) => {
       const squad = this.squadPlayers(t);
       let lu = this.lineups[t];
       let auto = false;
@@ -787,9 +784,47 @@ class Room {
       const owner = [...this.members.values()].find((m) => m.team === t);
       return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t) };
     });
+  }
+  // Host copies this prompt into their own Claude / ChatGPT app (no API credits needed)
+  judgePrompt(userId, buildPrompt) {
+    this.requireHost(userId);
+    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    const entries = this.buildJudgeEntries();
+    this.touch();
+    return buildPrompt(entries, this.settings);
+  }
+  // Host pastes the chatbot's reply back; parsed exactly like an API answer
+  judgeManual(userId, text, parseReply) {
+    this.requireHost(userId);
+    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    const entries = this.buildJudgeEntries();
+    let result;
+    try {
+      result = parseReply(String(text || ''), entries);
+    } catch {
+      throw new GameError("Couldn't read that reply. Copy the whole answer (it should start with { and end with }) and paste it again.");
+    }
+    this.applyResult(result, 'manual');
+  }
+  async judge(userId, judgeFn) {
+    this.requireHost(userId);
+    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    const entries = this.buildJudgeEntries();
+    this.status = 'judging';
+    this.judgeError = null;
     this.touch();
     try {
       const { result, judge } = await judgeFn(entries, this.settings);
+      this.applyResult(result, judge);
+    } catch (e) {
+      this.judgeError = String(e.message || e);
+      this.status = 'building';
+      this.touch();
+    }
+  }
+  applyResult(result, judge) {
+    this.judgeError = null;
+    {
       this.result = { ...result, judge, ts: Date.now(), stage: this.stage, lineups: JSON.parse(JSON.stringify(this.lineups)) };
       store.saveResult(this.code, this.gameNo, this.stage, judge, this.result);
       this.status = 'results';
@@ -798,9 +833,6 @@ class Room {
       else this.final = true;
       if (this.final) this.history.unshift({ gameNo: this.gameNo, winner: this.result.winner, ts: Date.now() });
       this.fx(this, { type: 'results' });
-    } catch (e) {
-      this.judgeError = String(e.message || e);
-      this.status = 'building';
     }
     this.touch();
   }

@@ -18,7 +18,10 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **Wishlist + accelerated round:** star players you still want. The host can run an accelerated round where only starred players (from the remaining pool and the unsold list) come back.
 - **"I'm done" button:** owners mark themselves satisfied (they auto-pass). When everyone is done the host is prompted to end the auction. The host can end it at any time.
 - **Team builder:** pick your XI in batting order, captain and vice-captain, and up to 5 Impact Player subs (first one is preferred). Overseas rules are checked (max 4 in the XI; if the XI already has 4, impact subs must be Indian). A checklist flags missing keepers, too few bowlers, no finisher, etc. Auto-pick is there if you're lazy.
-- **AI judge:** Claude reviews every XI holistically (batting phases, bowling phases, balance, Impact Player choice, captaincy, bench, value) and returns scores, strengths, weaknesses, a winner and fun awards. Without an API key, an offline rating-based judge is used so the game always finishes.
+- **Judging, three ways:**
+  - **Your own Claude or ChatGPT app (free with your subscription):** the host taps "Judge with my Claude / ChatGPT", copies the prompt, pastes it into a new chat, then pastes the reply back. Everyone sees the full verdict.
+  - **Built-in scorer:** instant and free, rates teams from player ratings.
+  - **Automatic Claude judge:** set `ANTHROPIC_API_KEY` on the server (billed per use on the Anthropic API, separate from Claude subscriptions).
 - Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused).
 
 **After the mega auction**
@@ -91,7 +94,7 @@ Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are 
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
 | `DB_PATH` | `./data/auction.db` | SQLite file location |
-| `ANTHROPIC_API_KEY` | (none) | Turns on the Claude judge |
+| `ANTHROPIC_API_KEY` | (none) | Optional. Turns on the automatic Claude judge. Leave blank to use the copy/paste or built-in judge |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model used for judging |
 | `ICE_SERVERS` | Google + Cloudflare STUN | JSON array of WebRTC ICE servers for voice (add TURN here) |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | (none) | Simpler way to add one TURN server |
