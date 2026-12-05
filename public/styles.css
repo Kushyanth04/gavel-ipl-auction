@@ -392,3 +392,13 @@ a.btn { text-decoration: none; color: inherit; }
 
 .set-skip { margin-left: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
 .set-skip:hover { color: var(--text); border-color: var(--amber); }
+
+/* drag between squad, XI and impact subs */
+.prow.can-drag .drag { width: 26px; height: 34px; display: grid; place-items: center; color: var(--faint); font-size: 18px; border-radius: 8px; cursor: grab; touch-action: none; }
+.prow.can-drag .drag:hover { color: var(--text); background: var(--panel-2); }
+.drop-list { min-height: 44px; border-radius: 14px; transition: background .12s; }
+.drop-list.over { background: rgba(255, 182, 39, .06); outline: 1px dashed rgba(255, 182, 39, .45); outline-offset: 4px; }
+.drop-empty { padding: 12px 4px; }
+.drag-src { opacity: .3; }
+.drag-ghost { position: fixed; z-index: 200; pointer-events: none; margin: 0; background: var(--panel-2); border: 1px solid var(--amber); border-radius: 14px; box-shadow: 0 18px 34px -12px rgba(0,0,0,.75); transform: scale(1.02); }
+.drop-line { height: 4px; margin: 3px 6px; border-radius: 4px; background: var(--amber); box-shadow: 0 0 10px rgba(255, 182, 39, .6); }

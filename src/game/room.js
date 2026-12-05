@@ -532,12 +532,14 @@ class Room {
     this.status = 'building';
     for (const t of this.claimedTeams) {
       const squad = this.squadPlayers(t);
+      // XI starts empty so everyone builds it themselves. After a mini auction we keep a lineup the
+      // player built earlier (if it is still valid), but never one the judge auto-picked for them.
       const prev = this.lineups[t];
       let keep = null;
-      if (prev) {
+      if (prev && !prev.auto) {
         try { keep = validateLineup(prev, squad, this.settings, true); } catch { keep = null; }
       }
-      this.lineups[t] = { ...(keep || autoLineup(squad, this.settings)), submitted: false };
+      this.lineups[t] = { ...(keep || { xi: [], impact: [], captain: null, vc: null, wk: null }), submitted: false };
     }
     this.addChat(null, this.stage === 'mini'
       ? 'Mini auction over! Update your XI and Impact Players, then submit for the final verdict.'

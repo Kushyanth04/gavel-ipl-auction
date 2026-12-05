@@ -6,6 +6,14 @@ process.env.PORT = process.env.PORT || '3999';
 process.env.DB_PATH = path.join(os.tmpdir(), `ipl-sim-${Date.now()}.db`);
 const { server } = require('../src/server');
 const { io } = require('socket.io-client');
+const { PLAYERS } = require('../src/data/players');
+const { autoLineup } = require('../src/game/lineup');
+const PBYID = new Map(PLAYERS.map((p) => [p.id, p]));
+// Bots build their own XI the way a player would (the server no longer pre-fills it)
+const buildXI = (x) => {
+  const squad = x.state.teams.find((t) => t.code === x.state.me.team).players.map((p) => PBYID.get(p.id));
+  return autoLineup(squad, x.state.settings);
+};
 
 const URL = `http://localhost:${process.env.PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -140,7 +148,8 @@ function bot(name) {
 
   // lineups: submit auto lineups, try an illegal one first
   for (const x of bots) {
-    const lu = x.state.myLineup;
+    assert(x.state.myLineup.xi.length === 0 && x.state.myLineup.impact.length === 0, 'XI starts empty');
+    const lu = buildXI(x);
     const squadIds = x.state.teams.find((t) => t.code === x.state.me.team).players.map((p) => p.id);
     const bad = await x.call('lineup:save', { lineup: { xi: squadIds.slice(0, 1), impact: [], captain: squadIds[0] }, submit: true });
     if (squadIds.length > 1) assert(!bad.ok, 'short XI must be rejected');
@@ -209,7 +218,8 @@ function bot(name) {
   assert((await a.call('host:end')).ok, 'end mini');
   await sleep(200);
   for (const x of bots) {
-    const ok = await x.call('lineup:save', { lineup: x.state.myLineup, submit: true });
+    const kept = x.state.myLineup;
+    const ok = await x.call('lineup:save', { lineup: kept.xi.length ? kept : buildXI(x), submit: true });
     assert(ok.ok, 'mini lineup ' + ok.error);
   }
   // mini verdict via the copy/paste flow (host's own Claude/ChatGPT app)
