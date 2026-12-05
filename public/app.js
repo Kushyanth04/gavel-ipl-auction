@@ -552,9 +552,9 @@
     if (S.status === 'trading') {
       const owned = new Set(S.teams.flatMap((t) => t.players.map((p) => p.id)));
       const rel = S.released.filter((id) => !owned.has(id));
-      return { upcoming: [], rest: [...META.players].filter((p) => !owned.has(p.id) && !rel.includes(p.id)).sort((a, b) => b.rating - a.rating).map((p) => p.id), unsold: rel, unsoldLabel: 'Released in trade window' };
+      return { upcoming: [], rest: [...META.players].filter((p) => !owned.has(p.id) && !rel.includes(p.id)).sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id), unsold: rel, unsoldLabel: 'Released in trade window' };
     }
-    if (S.status === 'lobby') return { upcoming: [], rest: [...META.players].sort((a, b) => b.rating - a.rating).map((p) => p.id), unsold: [] };
+    if (S.status === 'lobby') return { upcoming: [], rest: [...META.players].sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id), unsold: [] };
     const up = S.upcoming.map((u) => u.id);
     return { upcoming: S.upcoming, rest: S.remainingIds.filter((id) => !up.includes(id)), unsold: S.unsold };
   }
@@ -564,7 +564,7 @@
     const n = S.wishCounts?.[id];
     return `<div class="prow">
       <button class="star ${wished ? 'on' : ''}" data-wish="${id}" title="Wishlist for accelerated round" ${S.me.team ? '' : 'disabled'}>${wished ? '★' : '☆'}</button>
-      <div style="min-width:0"><div class="nm">${roleIcon(p)} ${esc(p.name)}</div><div class="sub">${FLAGS[p.country] || ''} ${roleLabel(p)}${p.capped ? '' : ', uncapped'} · ${p.rating}${extra}</div></div>
+      <div style="min-width:0"><div class="nm">${roleIcon(p)} ${esc(p.name)}</div><div class="sub">${FLAGS[p.country] || ''} ${roleLabel(p)}${p.capped ? '' : ', uncapped'}${extra}</div></div>
       ${p.overseas ? '<span class="chip os">OS</span>' : '<span></span>'}
       <span class="small muted" style="text-align:right">${fmt(p.basePrice)}${n ? `<br><span style="color:var(--gold)">★${n}</span>` : ''}</span></div>`;
   }
@@ -733,8 +733,6 @@
         <div class="player-name">${esc(p.name)}</div>
         <div class="player-meta"><span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span><span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
           ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.team2026 ? `<span class="chip">2026: ${p.team2026}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}</div>
-        <div class="bars"><div class="bar"><span>Batting</span><i><b style="width:${p.bat}%"></b></i><span>${p.bat}</span></div>
-          <div class="bar bowl"><span>Bowling</span><i><b style="width:${p.bowl}%"></b></i><span>${p.bowl}</span></div></div>
       </div>
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>
         <circle id="ring" data-live cx="66" cy="66" r="58" stroke="#FFB627" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="0"/></svg>
@@ -919,21 +917,22 @@
     const judgePanel = $('#judgePanel');
     if (S.me.isHost) {
       morph(judgePanel, META.aiJudge
-        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge with ${META.aiJudge.startsWith('gemini') ? 'Gemini' : 'Claude'}</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button>`
-        : `<button class="btn gold block" id="chatJudgeBtn">🤖 Judge with my Claude / ChatGPT</button><button class="btn sm block" id="judgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>
+        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge with ${META.aiJudge.startsWith('gemini') ? 'Gemini' : 'Claude'}</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button><button class="btn sm block" id="quickJudgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>`
+        : `<button class="btn gold block" id="chatJudgeBtn">🤖 Judge with my Claude / ChatGPT</button><button class="btn sm block" id="quickJudgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>
            <p class="hint">Your own AI app gives the full verdict for free with your subscription. The built-in scorer is instant but simpler.</p>`);
       const pendingOk = async () => {
         const pending = S.teams.filter((t) => t.owner && t.count && !t.lineupSubmitted).map((t) => t.code);
         return !pending.length || confirmBox('Judge now?', `${pending.join(', ')} haven't submitted. Their saved draft (or an auto-picked XI) will be used.`, 'Judge now');
       };
-      $('#judgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge'); };
+      $('#judgeBtn') && ($('#judgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge'); });
+      $('#quickJudgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge', { mode: 'builtin' }); };
       $('#chatJudgeBtn').onclick = async () => { if (await pendingOk()) openChatJudge(); };
     } else {
       morph(judgePanel, '<p class="hint">The host runs the judge once everyone has submitted.</p>');
     }
     $('#subStatus').innerHTML = S.teams.filter((t) => t.owner).map((t) => `<div class="member">${teamBadge(t.code)}<span class="grow">${esc(t.owner.name)}</span>
       <span class="small muted">${t.count} players</span>${t.lineupSubmitted ? '<span class="chip green">Submitted</span>' : '<span class="chip">Building</span>'}</div>`).join('');
-    $('#judgeErr').innerHTML = S.judgeError ? `<p class="block-msg" style="text-align:left;margin-top:10px">Judge failed: ${esc(S.judgeError)}</p>` : '';
+    $('#judgeErr').innerHTML = S.judgeError ? `<p class="block-msg" style="text-align:left;margin-top:10px">${esc(S.judgeError)}</p>` : '';
     renderTabs(['squads', 'chat']);
 
     if (!team || !mine) {
@@ -1453,11 +1452,37 @@
     call('voice:mute', { muted: voice.muted }, true);
     renderVoice();
   }
+  // Keep voice data small: ~24 kbps Opus, and DTX so silence sends almost nothing.
+  // That stretches the free relay allowance a long way.
+  function capBitrate(pc) {
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind !== 'audio') continue;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        params.encodings[0].maxBitrate = 24000;
+        sender.setParameters(params).catch(() => {});
+      } catch { /* not supported yet; default bitrate is fine */ }
+    }
+  }
+  function withDtx(desc) {
+    try {
+      const pt = (desc.sdp.match(/a=rtpmap:(\d+) opus\/48000/i) || [])[1];
+      if (!pt) return desc;
+      const re = new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`);
+      const sdp = desc.sdp.replace(re, (line, params) => (/usedtx=/.test(params) ? line : `a=fmtp:${pt} ${params};usedtx=1`));
+      return { type: desc.type, sdp };
+    } catch {
+      return desc;
+    }
+  }
+
   function makePeer(sid, initiator) {
     const pc = new RTCPeerConnection({ iceServers: voice.ice || META.iceServers });
     const peer = { pc, audio: null, pending: [], initiator };
     voice.peers.set(sid, peer);
     voice.stream.getTracks().forEach((t) => pc.addTrack(t, voice.stream));
+    capBitrate(pc);
     pc.onicecandidate = (e) => { if (e.candidate) socket.emit('voice:signal', { to: sid, data: { candidate: e.candidate } }); };
     pc.ontrack = (e) => {
       const stream = e.streams[0] || new MediaStream([e.track]);
@@ -1480,7 +1505,7 @@
         if (peer.initiator && !peer.restarted) {
           peer.restarted = true;
           pc.restartIce?.();
-          pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch(() => {});
+          pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(withDtx(o))).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch(() => {});
         } else markFailed();
       }
       renderVoice();
@@ -1499,7 +1524,7 @@
       if (voice.peers.get(sid) === peer && !['connected', 'closed'].includes(pc.connectionState)) markFailed();
     }, 20000);
     if (initiator) {
-      pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch((e) => console.warn('offer', e));
+      pc.createOffer().then((o) => pc.setLocalDescription(withDtx(o))).then(() => socket.emit('voice:signal', { to: sid, data: { sdp: pc.localDescription } })).catch((e) => console.warn('offer', e));
     }
     return peer;
   }
@@ -1521,7 +1546,8 @@
           if (!peer) peer = makePeer(from, false);
           await peer.pc.setRemoteDescription(data.sdp);
           for (const c of peer.pending.splice(0)) await peer.pc.addIceCandidate(c).catch(() => {});
-          await peer.pc.setLocalDescription(await peer.pc.createAnswer());
+          await peer.pc.setLocalDescription(withDtx(await peer.pc.createAnswer()));
+          capBitrate(peer.pc);
           socket.emit('voice:signal', { to: from, data: { sdp: peer.pc.localDescription } });
         } else if (peer) {
           await peer.pc.setRemoteDescription(data.sdp);

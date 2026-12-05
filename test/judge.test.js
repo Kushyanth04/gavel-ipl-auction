@@ -33,9 +33,11 @@ global.fetch = async (url, opts) => {
   if (result.winner !== 'MI' || result.teams[0].team !== 'MI' || !judge.startsWith('claude')) throw new Error('bad parse ' + JSON.stringify(result));
   if (!captured.model || captured.messages[0].content.length < 500) throw new Error('bad request');
   // failure path falls back to offline judge
-  global.fetch = async () => ({ ok: false, status: 500, text: async () => 'boom' });
-  const fb = await judgeTeams(entries, DEFAULT_SETTINGS);
-  if (fb.judge !== 'offline' || !fb.result.winner) throw new Error('fallback failed');
+  // a hard failure sends the host back to team building with a clear message
+  global.fetch = async () => ({ ok: false, status: 401, text: async () => 'bad key' });
+  let threw = null;
+  try { await judgeTeams(entries, DEFAULT_SETTINGS); } catch (e) { threw = e.message; }
+  if (!threw || !/Claude judge failed/.test(threw)) throw new Error('expected a judge error, got ' + threw);
   // Gemini path (free tier key), used when no Claude key is set
   process.env.ANTHROPIC_API_KEY = '';
   process.env.GEMINI_API_KEY = 'AIzaSyTESTKEY-0123456789abcdef';
@@ -49,9 +51,26 @@ global.fetch = async (url, opts) => {
       { team: 'MI', score: 80, batting: 8, bowling: 8, balance: 8, impact: 7, captaincy: 8, strengths: [], weaknesses: [], keyPlayer: 'Sunil Narine', verdict: 'v' }], awards: [] });
     return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: body }] } }] }) };
   };
+  // first call is "busy" (503), the retry succeeds
+  const okFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async (url, opts) => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 503, text: async () => '{"error":{"code":503,"message":"The model is overloaded."}}' };
+    return okFetch(url, opts);
+  };
   const g = await judgeTeams(entries, DEFAULT_SETTINGS);
+  if (calls !== 2) throw new Error('expected one retry, got calls=' + calls);
   if (!g.judge.startsWith('gemini:') || g.result.winner !== 'CSK' || !gUrl.includes(':generateContent') || !gHeaders['x-goog-api-key']) throw new Error('gemini path failed ' + g.judge);
   console.log('gemini judge ok:', g.judge);
+  // always busy: tries main model twice, lighter model twice, then gives a friendly error
+  calls = 0;
+  const models = [];
+  global.fetch = async (url) => { calls++; models.push(url.match(/models\/([^:]+)/)[1]); return { ok: false, status: 503, text: async () => 'overloaded' }; };
+  let busyMsg = null;
+  try { await judgeTeams(entries, DEFAULT_SETTINGS); } catch (e) { busyMsg = e.message; }
+  if (calls !== 4 || !/busy/.test(busyMsg) || !models.includes('gemini-flash-lite-latest')) throw new Error(`busy path wrong: ${calls} ${busyMsg} ${models}`);
+  console.log('gemini busy path ok:', models.join(' -> '));
   process.env.GEMINI_API_KEY = '';
   const none = await judgeTeams(entries, DEFAULT_SETTINGS);
   if (none.judge !== 'offline') throw new Error('no key should be offline');

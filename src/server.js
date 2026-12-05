@@ -8,7 +8,7 @@ const { PLAYERS } = require('./data/players');
 const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
 const { LineupError } = require('./game/lineup');
-const { judgeTeams, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
+const { judgeTeams, builtinJudge, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
 
 const PORT = Number(process.env.PORT) || 3000;
 // ---------- WebRTC ICE servers for voice chat ----------
@@ -227,9 +227,9 @@ io.on('connection', (socket) => {
   handle('lineup:unsubmit', () => needRoom().unsubmit(userId));
   handle('host:judgePrompt', () => ({ prompt: needRoom().judgePrompt(userId, buildPrompt) }));
   handle('host:judgeManual', ({ text }) => needRoom().judgeManual(userId, text, parseReply));
-  handle('host:judge', () => {
+  handle('host:judge', ({ mode }) => {
     const r = needRoom();
-    r.judge(userId, judgeTeams).catch((e) => console.error('judge', e));
+    r.judge(userId, mode === 'builtin' ? builtinJudge : judgeTeams).catch((e) => console.error('judge', e));
   });
 
   // post-mega flow

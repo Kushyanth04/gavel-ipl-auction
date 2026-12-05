@@ -211,29 +211,60 @@ function heuristicJudge(entries) {
 
 // ---------- Gemini (Google AI Studio free tier works) ----------
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+// Lighter model to try when the main one is busy (free tier often returns 503 "overloaded")
+const GEMINI_FALLBACK = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function geminiJudge(entries, settings) {
+class BusyError extends Error {}
+
+async function geminiCall(model, prompt) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120000);
+  const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: buildPrompt(entries, settings) }] }],
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
       }),
     });
-    if (!res.ok) throw new Error(`Gemini API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 300);
+      const err = new (res.status === 503 || res.status === 429 || res.status >= 500 ? BusyError : Error)(`Gemini ${model} ${res.status}: ${body}`);
+      throw err;
+    }
     const data = await res.json();
     const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
     if (!text) throw new Error(`Gemini returned no text (${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || 'unknown'})`);
-    return normalise(extractJson(text), entries);
+    return text;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Busy/overloaded errors are on Google's side, so wait and retry, then try the lighter model.
+// Kept to 4 calls max because failed calls can still count against free-tier limits.
+async function geminiJudge(entries, settings) {
+  const prompt = buildPrompt(entries, settings);
+  const plan = [[GEMINI_MODEL, 0], [GEMINI_MODEL, 3000], [GEMINI_FALLBACK, 2000], [GEMINI_FALLBACK, 6000]];
+  let last;
+  for (const [model, wait] of plan) {
+    if (wait) await sleep(wait);
+    try {
+      const text = await geminiCall(model, prompt);
+      const result = normalise(extractJson(text), entries);
+      result.model = model;
+      return result;
+    } catch (e) {
+      last = e;
+      console.error('Gemini attempt failed:', e.message.slice(0, 160));
+      if (!(e instanceof BusyError) && !/JSON/.test(e.message)) break; // bad key etc: retrying won't help
+    }
+  }
+  throw last;
 }
 
 // Real Anthropic keys start with "sk-"; anything else (blank, "none") means no Claude judge
@@ -257,18 +288,24 @@ function parseReply(text, entries) {
 
 async function judgeTeams(entries, settings) {
   const name = aiJudgeName();
-  if (name) {
-    try {
-      const result = name.startsWith('claude') ? await claudeJudge(entries, settings) : await geminiJudge(entries, settings);
-      return { result, judge: name };
-    } catch (e) {
-      console.error('AI judge failed, using built-in judge:', e.message);
-      const result = heuristicJudge(entries);
-      result.summary = `The AI judge was unavailable (${e.message.slice(0, 120)}), so the built-in judge scored this. ` + result.summary;
-      return { result, judge: 'offline' };
-    }
+  if (!name) return builtinJudge(entries);
+  try {
+    const result = name.startsWith('claude') ? await claudeJudge(entries, settings) : await geminiJudge(entries, settings);
+    // report the Gemini model that actually answered (main or the lighter fallback)
+    return { result, judge: result.model ? `gemini:${result.model}` : name };
+  } catch (e) {
+    console.error('AI judge failed:', e.message);
+    // Go back to team building so the host can retry, paste a verdict, or use the built-in judge
+    const busy = /\b(503|429)\b|overloaded|high demand|UNAVAILABLE/i.test(e.message);
+    const who = name.startsWith('claude') ? 'Claude' : 'Gemini';
+    throw new Error(busy
+      ? `${who} is busy right now (this happens on free tiers, it's Google's servers, not your usage). Try again in a minute, or use "Judge with my Claude / ChatGPT" or the quick built-in judge.`
+      : `${who} judge failed: ${e.message.slice(0, 160)}`);
   }
+}
+
+async function builtinJudge(entries) {
   return { result: heuristicJudge(entries), judge: 'offline' };
 }
 
-module.exports = { judgeTeams, buildPrompt, heuristicJudge, parseReply, hasApiKey, aiJudgeName };
+module.exports = { judgeTeams, builtinJudge, buildPrompt, heuristicJudge, parseReply, hasApiKey, aiJudgeName };
