@@ -1,0 +1,139 @@
+# Gavel: IPL auction with friends
+
+A live, multiplayer IPL-style auction for your group. Everyone joins a room, claims a franchise, and bids in real time. When the squads are set, each owner builds a Playing XI with Impact Player subs, and an AI judge (Claude) scores every team and declares the winner.
+
+## What's in it
+
+**Auction (like the original)**
+- Create a room, share the 6-letter code or link, up to 10 franchise owners (plus spectators).
+- IPL-style sets: 2 marquee sets, then rounds of batters, all-rounders, keepers, fast bowlers and spinners from strongest to weakest.
+- Official-style increments: +₹5 L under ₹1 Cr, +₹10 L to ₹2 Cr, +₹20 L to ₹3 Cr, +₹25 L above.
+- Purse, squad size and overseas caps enforced. You also can't overspend and be left unable to field 11.
+
+**New features**
+- **No-bid timer:** a player with no bids goes unsold after 5 s (configurable).
+- **Bidding-war timer:** every bid resets the clock (6 s), and each extra team in the fight adds 2 s (up to +6 s). "Going once / going twice" in the last seconds.
+- **Pass:** anyone can pass on a player. If everyone else has passed, the lot closes right away (sold to the leader, or unsold if nobody bid).
+- **Host controls:** pause/resume, skip player, sell now, skip the rest of a set, end auction.
+- **Wishlist + accelerated round:** star players you still want. The host can run an accelerated round where only starred players (from the remaining pool and the unsold list) come back.
+- **"I'm done" button:** owners mark themselves satisfied (they auto-pass). When everyone is done the host is prompted to end the auction. The host can end it at any time.
+- **Team builder:** pick your XI in batting order, captain and vice-captain, and up to 5 Impact Player subs (first one is preferred). Overseas rules are checked (max 4 in the XI; if the XI already has 4, impact subs must be Indian). A checklist flags missing keepers, too few bowlers, no finisher, etc. Auto-pick is there if you're lazy.
+- **AI judge:** Claude reviews every XI holistically (batting phases, bowling phases, balance, Impact Player choice, captaincy, bench, value) and returns scores, strengths, weaknesses, a winner and fun awards. Without an API key, an offline rating-based judge is used so the game always finishes.
+- Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused).
+
+**After the mega auction**
+- **Trade window vote:** once the mega results are in, every owner votes. If yes beats no, the trade window opens (ties mean no). The host can close the vote early.
+- **Trade window:** release players (their full price goes back into your purse; undo allowed until the mini auction starts), and send trade offers to other teams: any mix of players both ways plus cash. Salaries move with the players. The receiver accepts or rejects; offers that would break squad size, overseas limits or a purse are blocked.
+- **Mini auction:** host starts it with either the full leftover pool (released players first, then unsold and never-auctioned) or only released + starred players. Purses carry over. Mini-auction overseas rule is shown: a player only takes home ₹18 Cr and the rest goes to the BCCI, but your purse pays the full bid.
+- **Re-judged:** owners update their XI and Impact subs, the judge runs again, and the results page shows how each team's score moved from the mega round. That result is final.
+- **Then:** host either starts a new mega auction in the same room (same link, everyone stays, past winners are listed in the lobby) or ends the game. Anyone can start a new room.
+
+**Sets view**
+- A Sets tab shows every set still to come and the players in each (the current set is marked Now, the following one Next). In the lobby it previews the whole order. Tap any player to star him for an accelerated round.
+
+**Phone + voice**
+- Works in any phone browser. "Add to Home Screen" installs it like an app, and the screen stays awake during the auction.
+- **Voice chat** built into every screen: tap Join voice, mute/unmute, see who is talking. Audio goes peer-to-peer (WebRTC); the server only connects people. Needs the https:// link (any real host gives you that).
+
+## Play it (quick guide)
+
+1. Host opens the site, enters a name, picks a franchise and taps **Create room**.
+2. Tap the room code at the top to copy the invite link and drop it in your group chat.
+3. Friends open the link, enter a name, and claim a team in the lobby. The host sets the rules (purse, timers, pool size).
+4. Host taps **Start auction**. Bid with the big button (or press B on a laptop), jump bids with +50 L / +1 Cr / +2 Cr, or tap Pass.
+5. When everyone is happy, the host taps **End auction**. Everyone builds their XI and submits; the host taps **Judge the teams**.
+6. Vote on the trade window, trade, run the mini auction, get the final verdict, then start another game in the same room.
+
+## Run it locally
+
+Needs Node 22.13 or newer (uses the built-in `node:sqlite`, so there are no native modules to compile).
+
+```bash
+npm install
+cp .env.example .env        # optional, add ANTHROPIC_API_KEY for the AI judge
+ANTHROPIC_API_KEY=sk-ant-... npm start
+# open http://localhost:3000
+```
+
+Friends on the same Wi-Fi can join at `http://<your-laptop-ip>:3000`.
+
+## Host it
+
+It's a single Node process with WebSockets and one SQLite file, so any host that runs a long-lived Node or Docker service works. Don't use serverless platforms (Vercel/Netlify functions); they can't hold the socket connections.
+
+### Option A: Railway (recommended, keeps history)
+1. Push this folder to a GitHub repo.
+2. In Railway: **New Project → Deploy from GitHub repo**. It picks up the `Dockerfile`.
+3. Add a **Volume** to the service mounted at `/data` (the Dockerfile already sets `DB_PATH=/data/auction.db`).
+4. Add the variable `ANTHROPIC_API_KEY` (optional `ANTHROPIC_MODEL`).
+5. **Settings → Networking → Generate Domain**, then share `https://<your-app>.up.railway.app`.
+
+### Option B: Render free tier (zero cost, no history)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/YOUR_GITHUB_USERNAME/gavel-ipl-auction)
+
+(Replace `YOUR_GITHUB_USERNAME` in this link with your GitHub username after pushing.)
+
+1. Push to GitHub, then in Render choose **New → Blueprint** and point it at the repo (`render.yaml` is included), or create a Docker **Web Service** manually.
+2. Set `ANTHROPIC_API_KEY` in the environment tab.
+3. Caveats: the free service sleeps after 15 idle minutes and takes about a minute to wake, and the SQLite file is wiped on every restart or sleep. A live game keeps it awake, so this is fine for a game night; you just lose old rooms.
+
+### Any VPS / Docker host
+```bash
+docker build -t gavel .
+docker run -d -p 3000:3000 -v gavel-data:/data -e ANTHROPIC_API_KEY=sk-ant-... gavel
+```
+Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are passed).
+
+## Configuration
+
+| Env var | Default | What it does |
+|---|---|---|
+| `PORT` | `3000` | HTTP port |
+| `DB_PATH` | `./data/auction.db` | SQLite file location |
+| `ANTHROPIC_API_KEY` | (none) | Turns on the Claude judge |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model used for judging |
+| `ICE_SERVERS` | Google + Cloudflare STUN | JSON array of WebRTC ICE servers for voice (add TURN here) |
+| `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | (none) | Simpler way to add one TURN server |
+
+### Voice chat on mobile data
+Voice connects directly between phones. That works on most Wi-Fi, but some mobile carriers block direct connections, and then that person hears nobody. A TURN relay fixes it. Metered's free Open Relay gives you credentials after sign-up; put them in `ICE_SERVERS` (copy the exact URLs from your dashboard; this is the shape):
+
+```
+ICE_SERVERS=[{"urls":"stun:stun.relay.metered.ca:80"},{"urls":["turn:global.relay.metered.ca:80","turn:global.relay.metered.ca:443","turns:global.relay.metered.ca:443?transport=tcp"],"username":"<user>","credential":"<pass>"}]
+```
+
+Voice is a full mesh, which is fine for a friend group (up to 12 people).
+
+In-room settings (host, in the lobby): purse, max/min squad, overseas caps, no-bid timer, post-bid timer, extra seconds per rival bidder, break between players, pool size (quick 90 / standard 150 / full) and shuffling inside sets.
+
+## Database
+
+SQLite tables: `players` (seeded from `src/data/players.js` on every boot), `rooms` (settings + full room snapshot for crash recovery, including trades and votes), `members`, `purchases` (current owner and price of every player), `lineups`, `game_results` (one row per game and stage: mega / mini). Rooms untouched for 14 days are purged.
+
+## Editing the player pool
+
+`src/data/players.js` holds 555 players (236 capped, 319 uncapped), built from the official IPL 2026 auction list (role, bowling style, capped status and base price for 369 players) plus all 10 IPL 2026 squads, minus players who have retired from the IPL. Each row is `[name, country, role, bat, bowl, bowlType, batPosition, capped, basePrice, team2026]`. Well-known players are hand-rated; lesser-known domestic players get a modest default rating. Player ids are derived from the name, so adding or removing players never breaks saved rooms.
+
+Sets follow the real auction order: two marquee sets, then rounds of capped batters, all-rounders, wicketkeepers, fast bowlers and spinners, each followed by the same five categories for uncapped players. Pool sizes: Quick (90 capped + 30 uncapped), Standard (170 + 80, the default) or the full library.
+
+## Project layout
+
+```
+src/server.js          Express + Socket.IO, room registry, event handlers
+src/db.js              SQLite schema and persistence (node:sqlite)
+src/game/room.js       Auction state machine: timers, bids, passes, host controls, lineups
+src/game/sets.js       Builds the auction order (marquee + role sets)
+src/game/lineup.js     XI / impact validation and auto-pick
+src/game/judge.js      Claude judge + offline fallback scorer
+src/data/players.js    Player pool
+public/                Vanilla JS client (no build step)
+test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
+test/judge.test.js     Judge parsing / fallback test with a mocked API
+```
+
+`npm test` runs both tests.
+
+---
+
+© 2026 Kushyanth

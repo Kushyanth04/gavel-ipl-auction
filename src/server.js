@@ -1,0 +1,241 @@
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const express = require('express');
+const { Server } = require('socket.io');
+const store = require('./db');
+const { PLAYERS } = require('./data/players');
+const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
+const { Room, GameError } = require('./game/room');
+const { LineupError } = require('./game/lineup');
+const { judgeTeams } = require('./game/judge');
+
+const PORT = Number(process.env.PORT) || 3000;
+// WebRTC ICE servers for voice chat. STUN works on most Wi-Fi; add a TURN server for
+// friends on mobile data / strict NATs (ICE_SERVERS as JSON, or TURN_URL + credentials).
+function iceServers() {
+  if (process.env.ICE_SERVERS) {
+    try { return JSON.parse(process.env.ICE_SERVERS); } catch { console.error('ICE_SERVERS is not valid JSON'); }
+  }
+  const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  if (process.env.TURN_URL) {
+    list.push({ urls: process.env.TURN_URL.split(','), username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+  }
+  return list;
+}
+
+const catalog = new Map(PLAYERS.map((p) => [p.id, p]));
+const rooms = new Map();
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { pingInterval: 10000, pingTimeout: 8000 });
+
+// ---------- state fan-out (coalesced to one push per tick per room) ----------
+const pending = new Set();
+function emitRoom(room) {
+  if (pending.has(room)) return;
+  pending.add(room);
+  setImmediate(() => {
+    pending.delete(room);
+    for (const m of room.members.values()) {
+      if (!m.sockets.size) continue;
+      const state = room.stateFor(m.userId);
+      for (const sid of m.sockets) io.to(sid).emit('state', state);
+    }
+  });
+}
+function fxRoom(room, event) {
+  io.to(`room:${room.code}`).emit('fx', event);
+}
+
+function newCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (;;) {
+    let code = '';
+    for (let i = 0; i < 6; i++) code += alphabet[crypto.randomInt(alphabet.length)];
+    if (!rooms.has(code) && !store.roomExists(code)) return code;
+  }
+}
+
+function makeRoom(code, hostId) {
+  const room = new Room({ code, hostId, catalog, emit: emitRoom });
+  room.fx = fxRoom;
+  store.saveRoom(code, hostId, room.status, room.settings, room.toJSON(), room.createdAt);
+  rooms.set(code, room);
+  return room;
+}
+
+// Restore rooms touched in the last 3 days
+for (const row of store.loadRecentRooms(3 * 24 * 3600 * 1000)) {
+  try {
+    const room = Room.fromJSON(row.code, row.host_id, JSON.parse(row.state_json), catalog, emitRoom);
+    room.fx = fxRoom;
+    rooms.set(row.code, room);
+  } catch (e) {
+    console.error('Could not restore room', row.code, e.message);
+  }
+}
+console.log(`Restored ${rooms.size} room(s)`);
+
+// ---------- HTTP ----------
+app.use(express.json());
+app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: !!process.env.ANTHROPIC_API_KEY }));
+app.get('/api/meta', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: !!process.env.ANTHROPIC_API_KEY, iceServers: iceServers() });
+});
+app.get('/api/rooms/:code', (req, res) => {
+  const room = rooms.get(String(req.params.code).toUpperCase());
+  if (!room) return res.status(404).json({ error: 'Room not found' });
+  res.json({ code: room.code, status: room.status, members: room.members.size, taken: room.claimedTeams });
+});
+app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
+app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+
+// ---------- sockets ----------
+io.on('connection', (socket) => {
+  let userId = null;
+  let room = null;
+
+  const handle = (event, fn) => {
+    socket.on(event, async (payload, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      try {
+        const out = await fn(payload || {});
+        reply({ ok: true, ...(out || {}) });
+      } catch (e) {
+        if (!(e instanceof GameError) && !(e instanceof LineupError)) console.error(event, e);
+        reply({ ok: false, error: e instanceof GameError || e instanceof LineupError ? e.message : 'Something went wrong.' });
+      }
+    });
+  };
+  const needRoom = () => {
+    if (!room || !userId) throw new GameError('Join a room first.');
+    return room;
+  };
+  const attach = (r, uid, name) => {
+    if (room && room !== r) {
+      room.leaveSocket(userId, socket.id);
+      socket.leave(`room:${room.code}`);
+    }
+    room = r;
+    userId = uid;
+    r.join(uid, name, socket.id);
+    socket.join(`room:${r.code}`);
+  };
+  const cleanId = (id) => {
+    const s = String(id || '');
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(s)) throw new GameError('Bad player id. Refresh the page.');
+    return s;
+  };
+
+  handle('room:create', ({ userId: uid, name, team }) => {
+    uid = cleanId(uid);
+    const r = makeRoom(newCode(), uid);
+    attach(r, uid, name);
+    if (team) r.pickTeam(uid, team);
+    r.addChat(null, `${r.members.get(uid).name} created the room.`);
+    return { code: r.code };
+  });
+  handle('room:join', ({ code, userId: uid, name }) => {
+    uid = cleanId(uid);
+    const r = rooms.get(String(code || '').toUpperCase().trim());
+    if (!r) throw new GameError('Room not found. Check the code.');
+    const isNew = !r.members.has(uid);
+    if (isNew && r.status !== 'lobby' && r.members.size >= 16) throw new GameError('Room is full.');
+    attach(r, uid, name);
+    if (isNew) r.addChat(null, `${r.members.get(uid).name} joined${r.status !== 'lobby' ? ' as a spectator' : ''}.`);
+    return { code: r.code };
+  });
+
+  handle('team:pick', ({ team }) => needRoom().pickTeam(userId, team ?? null));
+  handle('settings:update', (patch) => needRoom().updateSettings(userId, patch));
+  handle('chat', ({ text }) => needRoom().addChat(userId, text));
+  handle('auction:start', () => needRoom().startAuction(userId));
+  handle('bid', ({ amount }) => needRoom().bid(userId, amount));
+  handle('pass', () => needRoom().pass(userId));
+  handle('wish:toggle', ({ playerId }) => needRoom().toggleWish(userId, playerId));
+  handle('done:toggle', () => needRoom().toggleDone(userId));
+  handle('host:pause', () => needRoom().pause(userId));
+  handle('host:resume', () => needRoom().resume(userId));
+  handle('host:skip', () => needRoom().skip(userId));
+  handle('host:skipSet', () => needRoom().skipSet(userId));
+  handle('host:hammer', () => needRoom().hammer(userId));
+  handle('host:accelerate', () => needRoom().accelerate(userId));
+  handle('host:end', () => needRoom().endAuction(userId));
+  handle('host:reopen', () => needRoom().backToAuction(userId));
+  handle('host:transfer', ({ to }) => {
+    const r = needRoom();
+    r.requireHost(userId);
+    r.transferHost(String(to));
+  });
+  handle('lineup:save', ({ lineup, submit }) => needRoom().saveLineup(userId, lineup, submit));
+  handle('lineup:unsubmit', () => needRoom().unsubmit(userId));
+  handle('host:judge', () => {
+    const r = needRoom();
+    r.judge(userId, judgeTeams).catch((e) => console.error('judge', e));
+  });
+
+  // post-mega flow
+  handle('vote', ({ yes }) => needRoom().vote(userId, yes));
+  handle('host:closeVote', () => needRoom().closeVote(userId));
+  handle('trade:release', ({ playerId }) => needRoom().releasePlayer(userId, playerId));
+  handle('trade:unrelease', ({ playerId }) => needRoom().unrelease(userId, playerId));
+  handle('trade:propose', (offer) => needRoom().proposeTrade(userId, offer));
+  handle('trade:respond', ({ id, accept }) => needRoom().respondTrade(userId, id, accept));
+  handle('trade:cancel', ({ id }) => needRoom().cancelTrade(userId, id));
+  handle('trade:ready', () => needRoom().toggleTradeReady(userId));
+  handle('host:startMini', ({ mode }) => needRoom().startMini(userId, mode));
+  handle('host:restart', () => needRoom().restartGame(userId));
+  handle('host:endGame', () => needRoom().endGame(userId));
+
+  // voice chat signalling (audio flows peer-to-peer)
+  const inVoice = (sid) => room?.voice?.has(sid);
+  handle('voice:join', () => {
+    const r = needRoom();
+    const { peers, stale } = r.voiceJoin(userId, socket.id);
+    for (const sid of stale) {
+      io.to(`room:${r.code}`).emit('voice:peer-left', { socketId: sid });
+      io.to(sid).emit('voice:kicked');
+    }
+    return { peers, self: socket.id };
+  });
+  handle('voice:leave', () => {
+    if (!room) return;
+    room.voiceLeave(socket.id);
+    io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
+  });
+  handle('voice:mute', ({ muted }) => room?.voiceMute(socket.id, muted));
+  socket.on('voice:signal', ({ to, data } = {}) => {
+    if (!room || !inVoice(socket.id) || !inVoice(to)) return;
+    io.to(to).emit('voice:signal', { from: socket.id, userId, data });
+  });
+
+  socket.on('disconnect', () => {
+    if (room && userId) {
+      if (inVoice(socket.id)) io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
+      room.leaveSocket(userId, socket.id);
+    }
+  });
+});
+
+// ---------- housekeeping ----------
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, r] of rooms) {
+    const online = [...r.members.values()].some((m) => m.sockets.size);
+    const last = Math.max(r.createdAt, ...r.chat.map((c) => c.ts), ...r.log.map((l) => l.ts));
+    if (!online && now - last > 12 * 3600 * 1000) {
+      r.dispose();
+      rooms.delete(code);
+    }
+  }
+  store.purgeOlderThan(14 * 24 * 3600 * 1000);
+}, 10 * 60 * 1000).unref();
+
+server.listen(PORT, () => {
+  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'offline scorer'})`);
+});
+
+module.exports = { app, server, rooms };

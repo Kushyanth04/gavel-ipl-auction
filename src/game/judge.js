@@ -1,0 +1,226 @@
+// Holistic team judge: Claude via the Anthropic API when ANTHROPIC_API_KEY is set,
+// otherwise (or if the call fails) a rule-based scorer so the game always finishes.
+const { fmtLakhs } = require('./constants');
+
+const API_URL = 'https://api.anthropic.com/v1/messages';
+const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+
+const ROLE_NAMES = { BAT: 'Batter', WK: 'Wicketkeeper-batter', AR: 'All-rounder', BOWL: 'Bowler' };
+const BOWL_NAMES = { P: 'pace', S: 'spin' };
+
+function describePlayer(p, lineup) {
+  const tags = [];
+  if (p.id === lineup.captain) tags.push('C');
+  if (p.id === lineup.vc) tags.push('VC');
+  const bowl = p.bowlType && p.bowl >= 40 ? `, bowls ${BOWL_NAMES[p.bowlType]}` : '';
+  return `${p.name}${tags.length ? ` (${tags.join(', ')})` : ''} - ${ROLE_NAMES[p.role]}${bowl}, ${p.countryName}${p.overseas ? ' [OS]' : ''}${p.capped ? '' : ', uncapped'}, bought for ${fmtLakhs(p.price)}`;
+}
+
+function teamBlock(e) {
+  const byId = new Map(e.squad.map((p) => [p.id, p]));
+  const xi = e.lineup.xi.map((id) => byId.get(id));
+  const impact = e.lineup.impact.map((id) => byId.get(id));
+  const bench = e.squad.filter((p) => !e.lineup.xi.includes(p.id) && !e.lineup.impact.includes(p.id));
+  return [
+    `### ${e.team.code} (${e.team.name}) - owner: ${e.owner || 'unknown'}${e.autoPicked ? ' [XI auto-picked, owner did not submit]' : ''}`,
+    `Spent ${fmtLakhs(e.stats.spent)}, purse left ${fmtLakhs(e.stats.purseLeft)}, squad of ${e.squad.length} (${e.stats.overseas} overseas)`,
+    'Playing XI in batting order:',
+    ...xi.map((p, i) => `${i + 1}. ${describePlayer(p, e.lineup)}`),
+    `Impact player substitutes (first = preferred): ${impact.length ? impact.map((p) => describePlayer(p, e.lineup)).join('; ') : 'none'}`,
+    `Rest of squad: ${bench.length ? bench.map((p) => p.name).join(', ') : 'none'}`,
+  ].join('\n');
+}
+
+function buildPrompt(entries, settings) {
+  return `You are the head judge of a fantasy IPL auction played by a group of friends. Each friend bought a squad in a live auction (purse ${fmtLakhs(settings.purse)}, max ${settings.maxOverseasXI} overseas in an XI) and picked a Playing XI plus Impact Player substitutes.
+
+Judge which team would most likely win an IPL season. Use your real knowledge of these cricketers' T20 ability, roles and recent form. Weigh:
+- Batting: powerplay intent, middle-overs control, finishing, depth, left/right mix.
+- Bowling: powerplay, middle overs and death options, pace/spin balance, at least five or six genuine overs-bowlers.
+- Balance and structure: a proper keeper, sensible batting order, roles not duplicated, overseas slots used on match-winners.
+- Impact Player: does the preferred substitute cover a real gap (extra bowler or batter) and is it legal under the overseas cap?
+- Captaincy and leadership choice.
+- Minor: bench depth for injuries, value for money.
+Penalise clear structural problems (no keeper, fewer than five bowlers, too few players). Be fair, specific and a little playful; friends will read this together.
+
+TEAMS:
+${entries.map(teamBlock).join('\n\n')}
+
+Reply with ONLY a JSON object, no prose, in exactly this shape:
+{
+  "winner": "<team code>",
+  "headline": "<one punchy sentence announcing the winner>",
+  "summary": "<2-4 sentences on how the title race was decided>",
+  "teams": [
+    {
+      "team": "<team code>",
+      "score": <0-100 overall>,
+      "batting": <0-10>, "bowling": <0-10>, "balance": <0-10>, "impact": <0-10>, "captaincy": <0-10>,
+      "strengths": ["<short>", "<short>"],
+      "weaknesses": ["<short>", "<short>"],
+      "keyPlayer": "<player name>",
+      "verdict": "<2-3 sentences>"
+    }
+  ],
+  "ranking": ["<team code best to worst>"],
+  "awards": [
+    { "title": "Steal of the auction", "detail": "<player, team, price, why>" },
+    { "title": "Most expensive regret", "detail": "<...>" },
+    { "title": "Smartest Impact Player call", "detail": "<...>" }
+  ]
+}`;
+}
+
+function extractJson(text) {
+  const cleaned = text.replace(/```(?:json)?/g, '');
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('Judge did not return JSON');
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+function normalise(result, entries) {
+  const codes = entries.map((e) => e.team.code);
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || 0)));
+  const teams = (result.teams || [])
+    .filter((t) => codes.includes(t.team))
+    .map((t) => ({
+      team: t.team,
+      score: clamp(t.score, 0, 100),
+      batting: clamp(t.batting, 0, 10),
+      bowling: clamp(t.bowling, 0, 10),
+      balance: clamp(t.balance, 0, 10),
+      impact: clamp(t.impact, 0, 10),
+      captaincy: clamp(t.captaincy, 0, 10),
+      strengths: (t.strengths || []).slice(0, 4).map(String),
+      weaknesses: (t.weaknesses || []).slice(0, 4).map(String),
+      keyPlayer: String(t.keyPlayer || ''),
+      verdict: String(t.verdict || ''),
+    }));
+  for (const c of codes) if (!teams.find((t) => t.team === c)) teams.push({ ...heuristicTeam(entries.find((e) => e.team.code === c)), note: 'scored offline' });
+  teams.sort((a, b) => b.score - a.score);
+  const ranking = teams.map((t) => t.team);
+  return {
+    winner: ranking[0],
+    headline: String(result.headline || ''),
+    summary: String(result.summary || ''),
+    teams,
+    ranking,
+    awards: (result.awards || []).slice(0, 5).map((a) => ({ title: String(a.title || ''), detail: String(a.detail || '') })),
+  };
+}
+
+async function claudeJudge(entries, settings) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 4000,
+        messages: [{ role: 'user', content: buildPrompt(entries, settings) }],
+      }),
+    });
+    if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const data = await res.json();
+    const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    return normalise(extractJson(text), entries);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- offline scorer ----------
+function heuristicTeam(e) {
+  const byId = new Map(e.squad.map((p) => [p.id, p]));
+  const xi = e.lineup.xi.map((id) => byId.get(id)).filter(Boolean);
+  const impact = e.lineup.impact.map((id) => byId.get(id)).filter(Boolean);
+  const weights = [1.2, 1.2, 1.1, 1.0, 1.0, 0.9, 0.8];
+  const batters = xi.slice(0, 7);
+  let batScore = batters.reduce((a, p, i) => a + p.bat * weights[i], 0) / weights.reduce((a, b) => a + b, 0);
+  if (xi.length < 11) batScore *= xi.length / 11;
+  const bowlRatings = xi.map((p) => p.bowl).sort((a, b) => b - a);
+  const top5 = bowlRatings.slice(0, 5);
+  while (top5.length < 5) top5.push(0);
+  let bowlScore = top5.reduce((a, b) => a + b, 0) / 5;
+  if ((bowlRatings[5] || 0) >= 60) bowlScore += 3;
+  const bowlingOptions = xi.filter((p) => p.bowl >= 60).length;
+
+  const strengths = [];
+  const weaknesses = [];
+  let balance = 10;
+  if (!xi.some((p) => p.role === 'WK')) { balance -= 2; weaknesses.push('No specialist keeper in the XI'); }
+  if (bowlingOptions < 5) { balance -= 2 * (5 - bowlingOptions); weaknesses.push(`Only ${bowlingOptions} real bowling options`); }
+  if (!xi.some((p) => p.bowlType === 'S' && p.bowl >= 65)) { balance -= 1; weaknesses.push('No quality spinner'); }
+  if (!xi.some((p) => p.bowlType === 'P' && p.bowl >= 65)) { balance -= 1; weaknesses.push('No quality pacer'); }
+  if (!xi.some((p) => p.batPos === 'fin' && p.bat >= 70)) { balance -= 1; weaknesses.push('No proven finisher'); }
+  if (xi.filter((p) => p.batPos === 'top' && p.bat >= 75).length >= 2) strengths.push('Strong top order');
+  if (bowlingOptions >= 6) strengths.push('Deep bowling attack');
+  balance = Math.max(0, balance);
+
+  const bestImpact = impact[0];
+  const impactScore = bestImpact ? bestImpact.rating / 10 : 0;
+  if (bestImpact && bestImpact.rating >= 78) strengths.push(`${bestImpact.name} is a strong Impact Player`);
+  const cap = byId.get(e.lineup.captain);
+  const captaincy = cap ? Math.min(10, cap.rating / 10 + (cap.rating >= 85 ? 0.5 : 0)) : 0;
+  const batting = Math.min(10, batScore / 10);
+  const bowling = Math.min(10, bowlScore / 10);
+  const score = Math.round(batting * 3.5 + bowling * 3.5 + balance * 1.5 + impactScore * 0.8 + captaincy * 0.7);
+  const star = [...xi].sort((a, b) => b.rating - a.rating)[0];
+  if (batting >= 8.3) strengths.push('Elite batting firepower');
+  if (bowling >= 8.3) strengths.push('Elite bowling unit');
+  if (batting < 7.3) weaknesses.push('Batting looks thin');
+  if (bowling < 7) weaknesses.push('Bowling could leak runs');
+  return {
+    team: e.team.code,
+    score: Math.min(100, score),
+    batting: Math.round(batting),
+    bowling: Math.round(bowling),
+    balance: Math.round(balance),
+    impact: Math.round(impactScore),
+    captaincy: Math.round(captaincy),
+    strengths: strengths.slice(0, 3),
+    weaknesses: weaknesses.slice(0, 3),
+    keyPlayer: star?.name || '',
+    verdict: `Batting ${batting.toFixed(1)}/10, bowling ${bowling.toFixed(1)}/10 with ${bowlingOptions} bowling options.`,
+  };
+}
+
+function heuristicJudge(entries) {
+  const teams = entries.map(heuristicTeam).sort((a, b) => b.score - a.score);
+  const all = entries.flatMap((e) => e.squad.map((p) => ({ ...p, team: e.team.code })));
+  const value = [...all].filter((p) => p.price > 0).sort((a, b) => b.rating / b.price - a.rating / a.price)[0];
+  const priciest = [...all].sort((a, b) => b.price - a.price)[0];
+  const w = teams[0];
+  return {
+    winner: w.team,
+    headline: `${w.team} take the title on paper with ${w.score} points.`,
+    summary: 'Scored by the offline judge using player ratings for batting, bowling, balance, Impact Player and captaincy. Add an ANTHROPIC_API_KEY on the server for a full AI verdict.',
+    teams,
+    ranking: teams.map((t) => t.team),
+    awards: [
+      value && { title: 'Steal of the auction', detail: `${value.name} to ${value.team} for ${fmtLakhs(value.price)}` },
+      priciest && { title: 'Biggest buy', detail: `${priciest.name} to ${priciest.team} for ${fmtLakhs(priciest.price)}` },
+    ].filter(Boolean),
+  };
+}
+
+async function judgeTeams(entries, settings) {
+  if (process.env.ANTHROPIC_API_KEY) {
+    try {
+      return { result: await claudeJudge(entries, settings), judge: `claude:${MODEL}` };
+    } catch (e) {
+      console.error('Claude judge failed, using offline judge:', e.message);
+      const result = heuristicJudge(entries);
+      result.summary = `AI judge was unavailable (${e.message.slice(0, 120)}), so the offline judge scored this. ` + result.summary;
+      return { result, judge: 'offline' };
+    }
+  }
+  return { result: heuristicJudge(entries), judge: 'offline' };
+}
+
+module.exports = { judgeTeams, buildPrompt, heuristicJudge };

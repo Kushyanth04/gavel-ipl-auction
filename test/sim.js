@@ -1,0 +1,240 @@
+// End-to-end simulation: 3 bots create/join a room, bid, pass, wishlist, accelerate, end, build XIs, get judged.
+// Usage: node test/sim.js   (starts its own server on a temp DB)
+const path = require('node:path');
+const os = require('node:os');
+process.env.PORT = process.env.PORT || '3999';
+process.env.DB_PATH = path.join(os.tmpdir(), `ipl-sim-${Date.now()}.db`);
+const { server } = require('../src/server');
+const { io } = require('socket.io-client');
+
+const URL = `http://localhost:${process.env.PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const assert = (c, m) => { if (!c) { console.error('ASSERT FAILED:', m); process.exit(1); } };
+
+function bot(name) {
+  const s = io(URL, { transports: ['websocket'] });
+  const b = { name, s, userId: `bot_${name}_${Math.random().toString(36).slice(2, 10)}`, state: null };
+  s.on('state', (st) => (b.state = st));
+  b.call = (ev, payload = {}) => new Promise((res) => s.emit(ev, payload, res));
+  return b;
+}
+
+(async () => {
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  await sleep(300);
+  const [a, b, c] = [bot('Kush'), bot('Ravi'), bot('Sam')];
+  const created = await a.call('room:create', { userId: a.userId, name: 'Kush', team: 'CSK' });
+  assert(created.ok, 'create ' + created.error);
+  const code = created.code;
+  for (const [x, t] of [[b, 'MI'], [c, 'RCB']]) {
+    const j = await x.call('room:join', { code, userId: x.userId, name: x.name });
+    assert(j.ok, 'join');
+    const p = await x.call('team:pick', { team: t });
+    assert(p.ok, 'pick');
+  }
+  const dup = await c.call('team:pick', { team: 'MI' });
+  assert(!dup.ok, 'duplicate team should fail');
+  const notHost = await b.call('auction:start');
+  assert(!notHost.ok, 'non-host cannot start');
+  await a.call('settings:update', { openTimer: 3, bidTimer: 3, warBonus: 1, gap: 1, poolSize: 'quick' });
+  const st = await a.call('auction:start');
+  assert(st.ok, 'start ' + st.error);
+  await sleep(200);
+  console.log('room', code, 'pool', a.state.totalInPool, 'first', a.state.current?.id);
+
+  const bots = [a, b, c];
+  let lots = 0;
+  let lastId = null;
+  const seen = { sold: 0, unsold: 0, early: 0 };
+  const t0 = Date.now();
+  while (lots < 14 && Date.now() - t0 < 120000) {
+    const cur = a.state.current;
+    if (!cur || cur.phase !== 'bidding') { await sleep(100); continue; }
+    if (cur.id !== lastId) {
+      lastId = cur.id;
+      lots++;
+      const mode = lots % 4;
+      const lotStart = Date.now();
+      if (mode === 0) {
+        // everyone passes -> should end quickly as unsold
+        for (const x of bots) await x.call('pass');
+        await sleep(1600);
+        if (a.state.current?.id === cur.id && a.state.current.phase === 'unsold') seen.early++;
+      } else if (mode === 1) {
+        // bidding war between a and b, c passes
+        await c.call('pass');
+        for (let i = 0; i < 4; i++) {
+          const bidder = i % 2 ? b : a;
+          const r = await bidder.call('bid', { amount: a.state.current.minBid });
+          if (!r.ok) console.log('  bid rejected:', r.error);
+          await sleep(150);
+        }
+        // b passes, a holds -> early sell to a
+        await b.call('pass');
+        await sleep(1600);
+        const now = a.state.current;
+        if (now?.id === cur.id && now.phase === 'sold') seen.early++;
+      } else if (mode === 2) {
+        await b.call('bid', { amount: cur.minBid });
+        const stale = await c.call('bid', { amount: cur.minBid }); // stale price, should fail
+        assert(!stale.ok, 'stale bid must be rejected');
+      } else {
+        // host skips
+        const r = await a.call('host:skip');
+        assert(r.ok, 'skip');
+      }
+      console.log(`  lot ${lots}: mode ${mode} took ${Date.now() - lotStart}ms`);
+    }
+    await sleep(80);
+  }
+  await sleep(2500);
+  const s1 = a.state;
+  seen.sold = Object.values(s1.teams).reduce((n, t) => n + t.count, 0);
+  seen.unsold = s1.unsold.length;
+  console.log('after main lots:', seen, 'purses', s1.teams.filter((t) => t.owner).map((t) => `${t.code}:${t.purseLeft}/${t.count}`).join(' '));
+  assert(seen.sold > 0, 'some players sold');
+
+  // pause/resume
+  assert((await a.call('host:pause')).ok, 'pause');
+  await sleep(300);
+  assert(a.state.paused, 'paused flag');
+  const bidPaused = await b.call('bid', { amount: a.state.current?.minBid || 0 });
+  assert(!bidPaused.ok, 'cannot bid while paused');
+  assert((await a.call('host:resume')).ok, 'resume');
+
+  // wishlist + accelerated round
+  const remaining = a.state.remainingIds;
+  await a.call('wish:toggle', { playerId: remaining[5] });
+  await b.call('wish:toggle', { playerId: remaining[8] });
+  await c.call('wish:toggle', { playerId: s1.unsold[0] });
+  const acc = await a.call('host:accelerate');
+  assert(acc.ok, 'accelerate ' + acc.error);
+  await sleep(500);
+  console.log('accelerated queue length', a.state.queueLength, 'round', a.state.round);
+  assert(a.state.round === 'accelerated', 'round accelerated');
+
+  // buy a few more so everyone has a squad
+  const t1 = Date.now();
+  let lastAcc = null;
+  let turn = 0;
+  while (Date.now() - t1 < 25000 && a.state.held !== 'exhausted') {
+    const cur = a.state.current;
+    if (cur && cur.phase === 'bidding' && cur.id !== lastAcc) {
+      lastAcc = cur.id;
+      const x = bots[turn++ % 3];
+      await x.call('bid', { amount: cur.minBid });
+      for (const y of bots) if (y !== x) await y.call('pass');
+    }
+    await sleep(100);
+  }
+  console.log('held:', a.state.held);
+
+  // done toggles
+  for (const x of bots) assert((await x.call('done:toggle')).ok, 'done toggle');
+  await sleep(200);
+  assert(a.state.teams.filter((t) => t.owner).every((t) => t.done), 'all done');
+
+  assert((await a.call('host:end')).ok, 'end auction');
+  await sleep(300);
+  assert(a.state.status === 'building', 'building phase');
+
+  // lineups: submit auto lineups, try an illegal one first
+  for (const x of bots) {
+    const lu = x.state.myLineup;
+    const squadIds = x.state.teams.find((t) => t.code === x.state.me.team).players.map((p) => p.id);
+    const bad = await x.call('lineup:save', { lineup: { xi: squadIds.slice(0, 1), impact: [], captain: squadIds[0] }, submit: true });
+    if (squadIds.length > 1) assert(!bad.ok, 'short XI must be rejected');
+    const ok = await x.call('lineup:save', { lineup: lu, submit: true });
+    assert(ok.ok, 'save lineup ' + ok.error + ' squad ' + squadIds.length);
+  }
+  assert((await a.call('host:judge')).ok, 'judge');
+  const t2 = Date.now();
+  while (a.state.status !== 'results' && Date.now() - t2 < 100000) await sleep(200);
+  assert(a.state.status === 'results', 'results phase ' + a.state.status + ' ' + a.state.judgeError);
+  const r = a.state.result;
+  console.log('WINNER', r.winner, '|', r.headline);
+  for (const t of r.teams) console.log(`  ${t.team} ${t.score}  bat ${t.batting} bowl ${t.bowling} bal ${t.balance} imp ${t.impact} cap ${t.captaincy}`);
+  console.log('judge:', r.judge);
+
+  // ---------- trade window vote ----------
+  assert((await a.call('vote', { yes: true })).ok, 'vote a');
+  assert((await b.call('vote', { yes: true })).ok, 'vote b');
+  assert((await c.call('vote', { yes: false })).ok, 'vote c');
+  await sleep(200);
+  assert(a.state.status === 'trading', 'trading opened ' + a.state.status);
+  const squadOf = (x, t) => x.state.teams.find((q) => q.code === t).players;
+  const purse = (t) => a.state.teams.find((q) => q.code === t).purseLeft;
+  // release
+  const aSquad = squadOf(a, 'CSK');
+  const relId = aSquad[aSquad.length - 1].id;
+  const before = purse('CSK');
+  assert((await a.call('trade:release', { playerId: relId })).ok, 'release');
+  await sleep(150);
+  assert(purse('CSK') === before + aSquad[aSquad.length - 1].price, 'refund on release');
+  assert((await a.call('trade:unrelease', { playerId: relId })).ok, 'unrelease');
+  assert((await a.call('trade:release', { playerId: relId })).ok, 'release again');
+  // trade CSK -> MI: one player each + 1 Cr cash from CSK
+  await sleep(150);
+  const give = squadOf(a, 'CSK')[0].id;
+  const get = squadOf(a, 'MI')[0].id;
+  const notMine = await a.call('trade:propose', { to: 'MI', give: [get], get: [], cash: 0 });
+  assert(!notMine.ok, 'cannot offer someone else player');
+  assert((await a.call('trade:propose', { to: 'MI', give: [give], get: [get], cash: 100 })).ok, 'propose');
+  await sleep(150);
+  const offer = b.state.offers.find((o) => o.status === 'pending');
+  const wrong = await c.call('trade:respond', { id: offer.id, accept: true });
+  assert(!wrong.ok, 'only receiver can accept');
+  const pCSK = purse('CSK'), pMI = purse('MI');
+  assert((await b.call('trade:respond', { id: offer.id, accept: true })).ok, 'accept');
+  await sleep(150);
+  assert(squadOf(a, 'MI').some((p) => p.id === give) && squadOf(a, 'CSK').some((p) => p.id === get), 'players swapped');
+  console.log('trade purses CSK', pCSK, '->', purse('CSK'), ' MI', pMI, '->', purse('MI'));
+  // mini auction (starred + released only)
+  await c.call('wish:toggle', { playerId: a.state.unsold[0] ?? require('../src/data/players').PLAYERS.map((p) => p.id).find((i) => !a.state.teams.some((t) => t.players.some((p) => p.id === i))) });
+  assert((await a.call('host:startMini', { mode: 'starred' })).ok, 'start mini');
+  await sleep(300);
+  assert(a.state.status === 'auction' && a.state.stage === 'mini', 'mini auction running');
+  console.log('mini pool', a.state.totalInPool, 'first set', a.state.current?.set);
+  const t3 = Date.now();
+  let lastMini = null;
+  while (Date.now() - t3 < 20000 && a.state.held !== 'exhausted') {
+    const cur = a.state.current;
+    if (cur && cur.phase === 'bidding' && cur.id !== lastMini) {
+      lastMini = cur.id;
+      await c.call('bid', { amount: cur.minBid });
+      await a.call('pass'); await b.call('pass');
+    }
+    await sleep(100);
+  }
+  assert((await a.call('host:end')).ok, 'end mini');
+  await sleep(200);
+  for (const x of bots) {
+    const ok = await x.call('lineup:save', { lineup: x.state.myLineup, submit: true });
+    assert(ok.ok, 'mini lineup ' + ok.error);
+  }
+  assert((await a.call('host:judge')).ok, 'judge mini');
+  const t4 = Date.now();
+  while (a.state.status !== 'results' && Date.now() - t4 < 60000) await sleep(200);
+  assert(a.state.final && a.state.stage === 'mini' && a.state.megaResult, 'final mini results with mega comparison');
+  console.log('MINI WINNER', a.state.result.winner, 'mega winner was', a.state.megaResult.winner);
+  // restart same room
+  assert((await a.call('host:restart')).ok, 'restart');
+  await sleep(200);
+  assert(a.state.status === 'lobby' && a.state.gameNo === 2 && a.state.teams.every((t) => t.count === 0), 'fresh lobby');
+  assert(a.state.history.length === 1, 'history kept');
+
+  // ---------- voice signalling ----------
+  const vj = await a.call('voice:join');
+  const vj2 = await b.call('voice:join');
+  assert(vj.ok && vj2.ok && vj2.peers.includes(vj.self), 'voice peers');
+  const got = new Promise((res) => a.s.once('voice:signal', res));
+  b.s.emit('voice:signal', { to: vj.self, data: { sdp: 'fake' } });
+  const sig = await got;
+  assert(sig.from === vj2.self && sig.data.sdp === 'fake', 'signal relayed');
+  await sleep(100);
+  assert(a.state.voice.length === 2, 'voice list in state');
+  console.log('SIM OK');
+  for (const x of bots) x.s.close();
+  server.close();
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

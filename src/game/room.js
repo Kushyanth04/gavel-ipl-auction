@@ -1,0 +1,957 @@
+const { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, nextBid, fmtLakhs } = require('./constants');
+const { buildQueue } = require('./sets');
+const { validateLineup, autoLineup } = require('./lineup');
+const store = require('../db');
+
+const MAX_CHAT = 80;
+const MAX_LOG = 400;
+const XI_RESERVE_PRICE = 30; // lakhs reserved per empty XI slot so nobody ends up unable to field 11
+
+class GameError extends Error {}
+
+class Room {
+  constructor({ code, hostId, catalog, emit }) {
+    this.code = code;
+    this.hostId = hostId;
+    this.catalog = catalog; // Map id -> player
+    this.emit = emit;       // (room) => void, pushes state to clients
+    this.fx = () => {};     // (room, event) => void, sound/animation events
+    this.createdAt = Date.now();
+    this.status = 'lobby'; // lobby | auction | building | judging | results
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.members = new Map(); // userId -> { userId, name, team, isHost, joinedAt, sockets:Set }
+    this.queue = [];          // [{ id, set }]
+    this.totalInPool = 0;
+    this.current = null;      // see startPlayer()
+    this.sold = {};           // playerId -> { team, price, ts }
+    this.unsold = [];         // playerIds
+    this.wishlists = {};      // team -> [playerId]
+    this.done = {};           // team -> true when satisfied
+    this.paused = false;
+    this.held = null;         // 'exhausted' | 'allDone' | null
+    this.round = 'main';
+    this.log = [];            // [{ type, id, team, price, ts }]
+    this.chat = [];
+    this.lineups = {};        // team -> { xi, impact, captain, vc, submitted }
+    this.result = null;
+    this.judgeError = null;
+    // post-mega flow
+    this.gameNo = 1;
+    this.stage = 'mega';      // mega | mini
+    this.megaResult = null;
+    this.votes = {};          // team -> true/false (trade window vote)
+    this.cash = {};           // team -> lakhs adjustment from cash in trades
+    this.released = [];       // playerIds released in the trade window
+    this.releasedFrom = {};   // playerId -> { team, price }
+    this.offers = [];         // trade offers
+    this.tradeReady = {};     // team -> true
+    this.final = false;       // no more rounds; host can restart or end
+    this.ended = false;
+    this.history = [];        // past games [{ gameNo, winner, ts }]
+    this._offerSeq = 1;
+    this._timer = null;
+    this._gapTimer = null;
+    this._saveTimer = null;
+    this._token = 0;
+    this._hostTimer = null;
+  }
+
+  // ---------- helpers ----------
+  get claimedTeams() {
+    return [...this.members.values()].filter((m) => m.team).map((m) => m.team);
+  }
+  memberOf(userId) {
+    const m = this.members.get(userId);
+    if (!m) throw new GameError('You are not in this room.');
+    return m;
+  }
+  teamOf(userId) {
+    const m = this.memberOf(userId);
+    if (!m.team) throw new GameError('Pick a team first.');
+    return m.team;
+  }
+  requireHost(userId) {
+    if (userId !== this.hostId) throw new GameError('Only the host can do that.');
+  }
+  squad(team) {
+    return Object.entries(this.sold)
+      .filter(([, s]) => s.team === team)
+      .map(([id, s]) => ({ id: Number(id), price: s.price }));
+  }
+  teamStats(team) {
+    const sq = this.squad(team);
+    const spent = sq.reduce((a, s) => a + s.price, 0);
+    const overseas = sq.filter((s) => this.catalog.get(s.id).overseas).length;
+    const cash = this.cash[team] || 0;
+    return { count: sq.length, spent, cash, purseLeft: this.settings.purse - spent + cash, overseas };
+  }
+  canAfford(team, amount, player) {
+    const st = this.teamStats(team);
+    if (st.count >= this.settings.maxSquad) return 'Squad is full.';
+    if (player.overseas && st.overseas >= this.settings.maxOverseas) return 'Overseas limit reached.';
+    if (amount > st.purseLeft) return 'Not enough purse.';
+    const slotsToFill = Math.max(0, 11 - (st.count + 1));
+    if (st.purseLeft - amount < slotsToFill * XI_RESERVE_PRICE) {
+      return `Keep ${fmtLakhs(slotsToFill * XI_RESERVE_PRICE)} to fill your XI.`;
+    }
+    return null;
+  }
+  minNextBid() {
+    const c = this.current;
+    return nextBid(c.bid ? c.bid.amount : null, this.catalog.get(c.id).basePrice);
+  }
+  eligibleTeams() {
+    if (!this.current) return [];
+    const p = this.catalog.get(this.current.id);
+    const min = this.minNextBid();
+    return this.claimedTeams.filter((t) => !this.done[t] && (this.current.bid?.team === t || !this.canAfford(t, min, p)));
+  }
+
+  // ---------- membership ----------
+  join(userId, name, socketId) {
+    name = String(name || '').trim().slice(0, 20) || 'Player';
+    let m = this.members.get(userId);
+    if (!m) {
+      if (this.members.size >= 16) throw new GameError('Room is full.');
+      m = { userId, name, team: null, isHost: userId === this.hostId, joinedAt: Date.now(), sockets: new Set() };
+      this.members.set(userId, m);
+    } else {
+      m.name = name;
+    }
+    m.sockets.add(socketId);
+    if (userId === this.hostId && this._hostTimer) {
+      clearTimeout(this._hostTimer);
+      this._hostTimer = null;
+    }
+    store.saveMember(this.code, m);
+    this.touch();
+    return m;
+  }
+  // ---------- voice (ephemeral, not persisted) ----------
+  voiceJoin(userId, socketId) {
+    this.memberOf(userId);
+    if (!this.voice) this.voice = new Map();
+    if (this.voice.size >= 12 && !this.voice.has(socketId)) throw new GameError('Voice room is full (12 max).');
+    // one voice seat per user: drop stale sockets of the same user
+    const stale = [...this.voice.entries()].filter(([sid, v]) => v.userId === userId && sid !== socketId).map(([sid]) => sid);
+    for (const sid of stale) this.voice.delete(sid);
+    const peers = [...this.voice.keys()].filter((sid) => sid !== socketId);
+    this.voice.set(socketId, { userId, muted: false });
+    this.touch(false);
+    return { peers, stale };
+  }
+  voiceLeave(socketId) {
+    if (this.voice?.delete(socketId)) this.touch(false);
+  }
+  voiceMute(socketId, muted) {
+    const v = this.voice?.get(socketId);
+    if (v) { v.muted = !!muted; this.touch(false); }
+  }
+  voiceList() {
+    return this.voice ? [...this.voice.entries()].map(([socketId, v]) => ({ socketId, userId: v.userId, muted: v.muted })) : [];
+  }
+
+  leaveSocket(userId, socketId) {
+    this.voiceLeave(socketId);
+    const m = this.members.get(userId);
+    if (!m) return;
+    m.sockets.delete(socketId);
+    if (userId === this.hostId && m.sockets.size === 0 && !this._hostTimer) {
+      // Hand host over if the host stays offline for 2 minutes
+      this._hostTimer = setTimeout(() => {
+        this._hostTimer = null;
+        const host = this.members.get(this.hostId);
+        if (host && host.sockets.size > 0) return;
+        const next = [...this.members.values()].find((x) => x.sockets.size > 0);
+        if (next) this.transferHost(next.userId, true);
+      }, 120000);
+    }
+    this.touch(false);
+  }
+  transferHost(toUserId, auto = false) {
+    const to = this.members.get(toUserId);
+    if (!to) throw new GameError('That player is not in the room.');
+    const old = this.members.get(this.hostId);
+    if (old) old.isHost = false;
+    to.isHost = true;
+    this.hostId = toUserId;
+    for (const m of this.members.values()) store.saveMember(this.code, m);
+    this.addChat(null, `${to.name} is now the host${auto ? ' (previous host went offline)' : ''}.`);
+    this.touch();
+  }
+  pickTeam(userId, team) {
+    const m = this.memberOf(userId);
+    if (this.status !== 'lobby') throw new GameError('Teams are locked once the auction starts.');
+    if (team !== null && !TEAM_CODES.includes(team)) throw new GameError('Unknown team.');
+    if (team && [...this.members.values()].some((x) => x.team === team && x.userId !== userId)) {
+      throw new GameError('That team is taken.');
+    }
+    m.team = team;
+    store.saveMember(this.code, m);
+    this.touch();
+  }
+  updateSettings(userId, patch) {
+    this.requireHost(userId);
+    if (this.status !== 'lobby') throw new GameError('Settings are locked once the auction starts.');
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (k === 'poolSize') {
+        if (POOL_SIZES[v] !== undefined) this.settings.poolSize = v;
+      } else if (k === 'shuffleSets') {
+        this.settings.shuffleSets = !!v;
+      } else if (SETTING_LIMITS[k]) {
+        const n = Math.round(Number(v));
+        if (Number.isFinite(n)) {
+          const [lo, hi] = SETTING_LIMITS[k];
+          this.settings[k] = Math.min(hi, Math.max(lo, n));
+        }
+      }
+    }
+    if (this.settings.minSquad > this.settings.maxSquad) this.settings.minSquad = this.settings.maxSquad;
+    this.touch();
+  }
+  addChat(userId, text) {
+    text = String(text || '').trim().slice(0, 240);
+    if (!text) return;
+    const m = userId ? this.members.get(userId) : null;
+    this.chat.push({ name: m ? m.name : 'System', team: m?.team || null, text, ts: Date.now(), system: !m });
+    if (this.chat.length > MAX_CHAT) this.chat.splice(0, this.chat.length - MAX_CHAT);
+    this.touch(false);
+  }
+
+  // ---------- auction flow ----------
+  startAuction(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'lobby') throw new GameError('Auction already started.');
+    if (this.claimedTeams.length < 1) throw new GameError('At least one team needs an owner.');
+    this.queue = buildQueue([...this.catalog.values()], this.settings);
+    this.totalInPool = this.queue.length;
+    this.status = 'auction';
+    for (const t of this.claimedTeams) this.wishlists[t] = this.wishlists[t] || [];
+    this.addChat(null, `Auction started with ${this.queue.length} players. Good luck!`);
+    this.nextPlayer();
+  }
+
+  nextPlayer() {
+    clearTimeout(this._gapTimer);
+    this._gapTimer = null;
+    if (this.status !== 'auction') return;
+    if (this.paused) {
+      this.current = this.current ? { ...this.current, pendingNext: true } : null;
+      this.touch();
+      return;
+    }
+    const teams = this.claimedTeams;
+    if (teams.length && teams.every((t) => this.done[t])) {
+      this.current = null;
+      this.held = 'allDone';
+      this.touch();
+      return;
+    }
+    let item;
+    while ((item = this.queue.shift())) {
+      if (!this.sold[item.id]) break;
+    }
+    if (!item) {
+      this.current = null;
+      this.held = 'exhausted';
+      this.addChat(null, this.round === 'main'
+        ? 'All sets done. Host can run an accelerated round from everyone\'s wishlists, or end the auction.'
+        : 'Accelerated round finished.');
+      this.touch();
+      return;
+    }
+    this.held = null;
+    this.unsold = this.unsold.filter((id) => id !== item.id);
+    const token = ++this._token;
+    this.current = {
+      id: item.id,
+      set: item.set,
+      token,
+      phase: 'bidding',
+      bid: null,
+      history: [],
+      bidders: [],
+      passes: [],
+      endsAt: Date.now() + this.settings.openTimer * 1000,
+      duration: this.settings.openTimer * 1000,
+    };
+    this.armTimer();
+    this.fx(this, { type: 'player', id: item.id });
+    this.checkEarlyEnd();
+    this.touch();
+  }
+
+  armTimer() {
+    clearTimeout(this._timer);
+    const c = this.current;
+    if (!c || c.phase !== 'bidding' || this.paused) return;
+    const token = c.token;
+    this._timer = setTimeout(() => {
+      if (this.current && this.current.token === token && this.current.phase === 'bidding' && !this.paused) {
+        this.resolve('timer');
+      }
+    }, Math.max(0, c.endsAt - Date.now()));
+  }
+
+  bid(userId, amount) {
+    const team = this.teamOf(userId);
+    const c = this.current;
+    if (this.status !== 'auction' || !c || c.phase !== 'bidding') throw new GameError('No player is up right now.');
+    if (this.paused) throw new GameError('Auction is paused.');
+    if (this.done[team]) throw new GameError('You marked yourself done. Tap "I\'m done" again to rejoin bidding.');
+    if (c.bid && c.bid.team === team) throw new GameError('You already hold the highest bid.');
+    const min = this.minNextBid();
+    amount = Math.round(Number(amount));
+    if (!Number.isFinite(amount) || amount < min) throw new GameError(`Price moved. Next bid is ${fmtLakhs(min)}.`);
+    if (amount % 5 !== 0) throw new GameError('Bids go in steps of ₹5 L.');
+    if (amount > min + 1000) throw new GameError('That jump is too big (max +₹10 Cr).');
+    const p = this.catalog.get(c.id);
+    const why = this.canAfford(team, amount, p);
+    if (why) throw new GameError(why);
+
+    c.bid = { team, amount, ts: Date.now() };
+    c.history.unshift({ team, amount, ts: Date.now() });
+    if (c.history.length > 30) c.history.length = 30;
+    if (!c.bidders.includes(team)) c.bidders.push(team);
+    c.passes = c.passes.filter((t) => t !== team);
+    // Timer resets after every bid, and grows with the number of teams in the fight.
+    const extra = Math.min(Math.max(c.bidders.length - 1, 0), 3) * this.settings.warBonus;
+    const secs = this.settings.bidTimer + extra;
+    c.duration = secs * 1000;
+    c.endsAt = Date.now() + c.duration;
+    this.armTimer();
+    this.fx(this, { type: 'bid', team, amount });
+    this.checkEarlyEnd();
+    this.touch();
+  }
+
+  pass(userId) {
+    const team = this.teamOf(userId);
+    const c = this.current;
+    if (this.status !== 'auction' || !c || c.phase !== 'bidding') throw new GameError('No player is up right now.');
+    if (c.bid && c.bid.team === team) throw new GameError('You hold the highest bid.');
+    if (!c.passes.includes(team)) c.passes.push(team);
+    this.checkEarlyEnd();
+    this.touch();
+  }
+
+  // Ends the lot early when nobody else can or wants to bid.
+  checkEarlyEnd() {
+    const c = this.current;
+    if (!c || c.phase !== 'bidding' || this.paused) return;
+    const eligible = this.eligibleTeams();
+    const leader = c.bid?.team;
+    const others = eligible.filter((t) => t !== leader);
+    if (others.every((t) => c.passes.includes(t))) {
+      // small grace so people see the last action land
+      const token = c.token;
+      c.endsAt = Math.min(c.endsAt, Date.now() + 1200);
+      clearTimeout(this._timer);
+      this._timer = setTimeout(() => {
+        if (this.current && this.current.token === token && this.current.phase === 'bidding' && !this.paused) {
+          this.resolve(leader ? 'allPassed' : 'noInterest');
+        }
+      }, 1200);
+    }
+  }
+
+  resolve(reason) {
+    const c = this.current;
+    if (!c || c.phase !== 'bidding') return;
+    clearTimeout(this._timer);
+    if (c.bid && reason !== 'skip') {
+      c.phase = 'sold';
+      this.sold[c.id] = { team: c.bid.team, price: c.bid.amount, ts: Date.now() };
+      store.savePurchase(this.code, c.id, c.bid.team, c.bid.amount);
+      this.log.unshift({ type: 'sold', id: c.id, team: c.bid.team, price: c.bid.amount, ts: Date.now() });
+      this.fx(this, { type: 'sold', id: c.id, team: c.bid.team, price: c.bid.amount });
+    } else {
+      c.phase = 'unsold';
+      c.reason = reason;
+      if (!this.unsold.includes(c.id)) this.unsold.push(c.id);
+      this.log.unshift({ type: reason === 'skip' ? 'skipped' : 'unsold', id: c.id, ts: Date.now() });
+      this.fx(this, { type: 'unsold', id: c.id });
+    }
+    if (this.log.length > MAX_LOG) this.log.length = MAX_LOG;
+    c.resultUntil = Date.now() + this.settings.gap * 1000;
+    this._gapTimer = setTimeout(() => this.nextPlayer(), this.settings.gap * 1000);
+    this.touch();
+  }
+
+  toggleWish(userId, playerId) {
+    const team = this.teamOf(userId);
+    playerId = Number(playerId);
+    if (!this.catalog.has(playerId)) throw new GameError('Unknown player.');
+    const list = (this.wishlists[team] = this.wishlists[team] || []);
+    const i = list.indexOf(playerId);
+    if (i >= 0) list.splice(i, 1);
+    else list.push(playerId);
+    this.touch(false);
+  }
+
+  toggleDone(userId) {
+    const team = this.teamOf(userId);
+    if (this.status !== 'auction') throw new GameError('Auction is not running.');
+    if (this.done[team]) delete this.done[team];
+    else {
+      if (this.current?.bid?.team === team && this.current.phase === 'bidding') {
+        throw new GameError('You hold the top bid on this player. Wait for it to close.');
+      }
+      this.done[team] = true;
+    }
+    const teams = this.claimedTeams;
+    if (teams.every((t) => this.done[t])) this.addChat(null, 'Every team is done. Host can end the auction.');
+    else if (this.held === 'allDone') this.nextPlayer();
+    this.checkEarlyEnd();
+    this.touch();
+  }
+
+  // ---------- host controls ----------
+  pause(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'auction' || this.paused) return;
+    this.paused = true;
+    const c = this.current;
+    if (c && c.phase === 'bidding') {
+      clearTimeout(this._timer);
+      c.remaining = Math.max(0, c.endsAt - Date.now());
+    }
+    this.addChat(null, 'Host paused the auction.');
+    this.touch();
+  }
+  resume(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'auction') return;
+    const wasPaused = this.paused;
+    this.paused = false;
+    const c = this.current;
+    if (c && c.phase === 'bidding') {
+      c.endsAt = Date.now() + Math.max(c.remaining ?? c.duration, 3000);
+      delete c.remaining;
+      this.armTimer();
+      this.checkEarlyEnd();
+    } else if (c && this._gapTimer) {
+      // still showing SOLD/UNSOLD; the gap timer will move on
+    } else if (this.held !== 'exhausted' || this.queue.length) {
+      if (wasPaused) this.addChat(null, 'Auction resumed.');
+      this.nextPlayer();
+      return;
+    }
+    if (wasPaused) this.addChat(null, 'Auction resumed.');
+    this.touch();
+  }
+  skip(userId) {
+    this.requireHost(userId);
+    if (!this.current || this.current.phase !== 'bidding') throw new GameError('Nothing to skip.');
+    this.resolve('skip');
+  }
+  hammer(userId) {
+    this.requireHost(userId);
+    const c = this.current;
+    if (!c || c.phase !== 'bidding' || !c.bid) throw new GameError('There is no bid to sell on.');
+    this.resolve('hammer');
+  }
+  skipSet(userId) {
+    this.requireHost(userId);
+    const c = this.current;
+    if (!c) throw new GameError('No set is running.');
+    const set = c.set;
+    const before = this.queue.length;
+    const dropped = this.queue.filter((q) => q.set === set).map((q) => q.id);
+    this.queue = this.queue.filter((q) => q.set !== set);
+    for (const id of dropped) if (!this.unsold.includes(id)) this.unsold.push(id);
+    this.addChat(null, `Host skipped the rest of "${set}" (${before - this.queue.length} players moved to unsold).`);
+    if (c.phase === 'bidding') this.resolve('skip');
+    else this.touch();
+  }
+  accelerate(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'auction') throw new GameError('Auction is not running.');
+    const wanted = new Set();
+    for (const t of this.claimedTeams) for (const id of this.wishlists[t] || []) wanted.add(id);
+    const currentId = this.current?.phase === 'bidding' ? this.current.id : null;
+    const candidates = new Set([...this.unsold, ...this.queue.map((q) => q.id)]);
+    const picks = [...wanted]
+      .filter((id) => candidates.has(id) && !this.sold[id] && id !== currentId)
+      .sort((a, b) => this.catalog.get(b).rating - this.catalog.get(a).rating);
+    if (!picks.length) throw new GameError('No wishlisted players left. Ask everyone to star the players they want.');
+    const dropped = this.queue.map((q) => q.id).filter((id) => !picks.includes(id));
+    for (const id of dropped) if (!this.unsold.includes(id)) this.unsold.push(id);
+    this.queue = picks.map((id) => ({ id, set: 'Accelerated' }));
+    this.round = 'accelerated';
+    for (const t of this.claimedTeams) this.wishlists[t] = [];
+    this.addChat(null, `Accelerated round: ${picks.length} wishlisted players coming up. Everything else is skipped.`);
+    if (!this.current || this.current.phase !== 'bidding') {
+      if (!this._gapTimer) this.nextPlayer();
+      else this.touch();
+    } else this.touch();
+  }
+  endAuction(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'auction') throw new GameError('Auction is not running.');
+    clearTimeout(this._timer);
+    clearTimeout(this._gapTimer);
+    const c = this.current;
+    if (c && c.phase === 'bidding') {
+      if (c.bid) {
+        this.sold[c.id] = { team: c.bid.team, price: c.bid.amount, ts: Date.now() };
+        store.savePurchase(this.code, c.id, c.bid.team, c.bid.amount);
+        this.log.unshift({ type: 'sold', id: c.id, team: c.bid.team, price: c.bid.amount, ts: Date.now() });
+      }
+    }
+    this.current = null;
+    this.paused = false;
+    this.held = null;
+    this.queue = [];
+    this.status = 'building';
+    for (const t of this.claimedTeams) {
+      const squad = this.squadPlayers(t);
+      const prev = this.lineups[t];
+      let keep = null;
+      if (prev) {
+        try { keep = validateLineup(prev, squad, this.settings, true); } catch { keep = null; }
+      }
+      this.lineups[t] = { ...(keep || autoLineup(squad, this.settings)), submitted: false };
+    }
+    this.addChat(null, this.stage === 'mini'
+      ? 'Mini auction over! Update your XI and Impact Players, then submit for the final verdict.'
+      : 'Auction over! Build your Playing XI and Impact Players, then submit.');
+    this.fx(this, { type: 'ended' });
+    this.touch();
+  }
+
+  // ---------- trade window vote ----------
+  vote(userId, yes) {
+    const team = this.teamOf(userId);
+    if (this.status !== 'results' || this.stage !== 'mega' || this.final) throw new GameError('No vote is open.');
+    this.votes[team] = !!yes;
+    const owners = this.claimedTeams;
+    if (owners.every((t) => t in this.votes)) this.closeVote();
+    else this.touch();
+  }
+  closeVote(userId) {
+    if (userId) this.requireHost(userId);
+    if (this.status !== 'results' || this.stage !== 'mega' || this.final) throw new GameError('No vote is open.');
+    const vals = Object.values(this.votes);
+    const yes = vals.filter(Boolean).length;
+    const no = vals.length - yes;
+    if (yes > no) {
+      this.status = 'trading';
+      this.offers = [];
+      this.tradeReady = {};
+      this.addChat(null, `Trade window is open (${yes} yes, ${no} no). Release players, make trades, then the mini auction starts.`);
+      this.fx(this, { type: 'player' });
+    } else {
+      this.final = true;
+      this.history.unshift({ gameNo: this.gameNo, winner: this.result?.winner, ts: Date.now() });
+      this.addChat(null, `No trade window (${yes} yes, ${no} no). Mega auction result is final.`);
+    }
+    this.touch();
+  }
+
+  // ---------- trade window ----------
+  requireTrading() {
+    if (this.status !== 'trading') throw new GameError('The trade window is closed.');
+  }
+  releasePlayer(userId, playerId) {
+    const team = this.teamOf(userId);
+    this.requireTrading();
+    playerId = Number(playerId);
+    const s = this.sold[playerId];
+    if (!s || s.team !== team) throw new GameError('That player is not in your squad.');
+    delete this.sold[playerId];
+    this.releasedFrom[playerId] = { team, price: s.price };
+    this.released.push(playerId);
+    delete this.tradeReady[team];
+    store.deletePurchase(this.code, playerId);
+    this.log.unshift({ type: 'released', id: playerId, team, price: s.price, ts: Date.now() });
+    this.cancelOffersWith([playerId], 'A player in this offer was released.');
+    this.addChat(null, `${team} released ${this.catalog.get(playerId).name} (+${fmtLakhs(s.price)} back in the purse).`);
+    this.touch();
+  }
+  unrelease(userId, playerId) {
+    const team = this.teamOf(userId);
+    this.requireTrading();
+    playerId = Number(playerId);
+    const r = this.releasedFrom[playerId];
+    if (!r || r.team !== team || this.sold[playerId]) throw new GameError('You can only take back your own released players.');
+    const p = this.catalog.get(playerId);
+    const st = this.teamStats(team);
+    if (st.count >= this.settings.maxSquad) throw new GameError('Squad is full.');
+    if (p.overseas && st.overseas >= this.settings.maxOverseas) throw new GameError('Overseas limit reached.');
+    if (st.purseLeft < r.price) throw new GameError('Not enough purse to take him back.');
+    this.sold[playerId] = { team, price: r.price, ts: Date.now() };
+    store.savePurchase(this.code, playerId, team, r.price);
+    delete this.releasedFrom[playerId];
+    this.released = this.released.filter((id) => id !== playerId);
+    this.log.unshift({ type: 'retained', id: playerId, team, price: r.price, ts: Date.now() });
+    this.touch();
+  }
+  proposeTrade(userId, { to, give, get, cash }) {
+    const from = this.teamOf(userId);
+    this.requireTrading();
+    if (!this.claimedTeams.includes(to) || to === from) throw new GameError('Pick another team to trade with.');
+    give = [...new Set((give || []).map(Number))];
+    get = [...new Set((get || []).map(Number))];
+    cash = Math.round(Number(cash) || 0);
+    if (!give.length && !get.length) throw new GameError('A trade needs at least one player.');
+    if (give.some((id) => this.sold[id]?.team !== from)) throw new GameError('You can only offer your own players.');
+    if (get.some((id) => this.sold[id]?.team !== to)) throw new GameError(`Those players are not in ${to}'s squad.`);
+    if (cash % 5 !== 0 || Math.abs(cash) > 5000) throw new GameError('Cash must be in ₹5 L steps, max ₹50 Cr.');
+    if (this.offers.filter((o) => o.from === from && o.status === 'pending').length >= 8) throw new GameError('Too many pending offers. Cancel some first.');
+    const offer = { id: this._offerSeq++, from, to, give, get, cash, status: 'pending', ts: Date.now() };
+    const why = this.tradeProblem(offer);
+    if (why) throw new GameError(why);
+    this.offers.unshift(offer);
+    this.addChat(null, `${from} sent a trade offer to ${to}.`);
+    this.fx(this, { type: 'offer', to, from });
+    this.touch();
+  }
+  // Checks both squads would still be legal after the trade
+  tradeProblem(o) {
+    const after = (team, outIds, inIds, cashDelta) => {
+      const st = this.teamStats(team);
+      const priceOf = (id) => this.sold[id]?.price || 0;
+      const os = (ids) => ids.filter((id) => this.catalog.get(id).overseas).length;
+      return {
+        count: st.count - outIds.length + inIds.length,
+        overseas: st.overseas - os(outIds) + os(inIds),
+        purse: st.purseLeft + outIds.reduce((a, id) => a + priceOf(id), 0) - inIds.reduce((a, id) => a + priceOf(id), 0) + cashDelta,
+      };
+    };
+    const a = after(o.from, o.give, o.get, -o.cash);
+    const b = after(o.to, o.get, o.give, o.cash);
+    for (const [t, x] of [[o.from, a], [o.to, b]]) {
+      if (x.count > this.settings.maxSquad) return `${t} would go over ${this.settings.maxSquad} players.`;
+      if (x.overseas > this.settings.maxOverseas) return `${t} would go over ${this.settings.maxOverseas} overseas players.`;
+      if (x.purse < 0) return `${t} can't afford this (salaries move with players).`;
+    }
+    return null;
+  }
+  respondTrade(userId, offerId, accept) {
+    const team = this.teamOf(userId);
+    this.requireTrading();
+    const o = this.offers.find((x) => x.id === Number(offerId));
+    if (!o || o.status !== 'pending') throw new GameError('That offer is no longer open.');
+    if (o.to !== team) throw new GameError('This offer is not for you.');
+    if (!accept) {
+      o.status = 'rejected';
+      this.addChat(null, `${o.to} rejected ${o.from}'s offer.`);
+      this.touch();
+      return;
+    }
+    if (o.give.some((id) => this.sold[id]?.team !== o.from) || o.get.some((id) => this.sold[id]?.team !== o.to)) {
+      o.status = 'void';
+      throw new GameError('Squads changed since this offer was made.');
+    }
+    const why = this.tradeProblem(o);
+    if (why) throw new GameError(why);
+    for (const id of o.give) { this.sold[id].team = o.to; store.savePurchase(this.code, id, o.to, this.sold[id].price); }
+    for (const id of o.get) { this.sold[id].team = o.from; store.savePurchase(this.code, id, o.from, this.sold[id].price); }
+    this.cash[o.from] = (this.cash[o.from] || 0) - o.cash;
+    this.cash[o.to] = (this.cash[o.to] || 0) + o.cash;
+    o.status = 'accepted';
+    delete this.tradeReady[o.from];
+    delete this.tradeReady[o.to];
+    this.log.unshift({ type: 'trade', from: o.from, to: o.to, give: o.give, get: o.get, cash: o.cash, ts: Date.now() });
+    this.cancelOffersWith([...o.give, ...o.get], 'Players in this offer were traded.', o.id);
+    const names = (ids) => ids.map((id) => this.catalog.get(id).name).join(', ') || 'nothing';
+    this.addChat(null, `TRADE: ${o.from} gets ${names(o.get)}${o.cash < 0 ? ` + ${fmtLakhs(-o.cash)}` : ''}; ${o.to} gets ${names(o.give)}${o.cash > 0 ? ` + ${fmtLakhs(o.cash)}` : ''}.`);
+    this.fx(this, { type: 'sold' });
+    this.touch();
+  }
+  cancelTrade(userId, offerId) {
+    const team = this.teamOf(userId);
+    const o = this.offers.find((x) => x.id === Number(offerId));
+    if (!o || o.status !== 'pending' || o.from !== team) throw new GameError('Nothing to cancel.');
+    o.status = 'cancelled';
+    this.touch();
+  }
+  cancelOffersWith(ids, reason, exceptId) {
+    for (const o of this.offers) {
+      if (o.status === 'pending' && o.id !== exceptId && [...o.give, ...o.get].some((id) => ids.includes(id))) {
+        o.status = 'void';
+        o.reason = reason;
+      }
+    }
+  }
+  toggleTradeReady(userId) {
+    const team = this.teamOf(userId);
+    this.requireTrading();
+    if (this.tradeReady[team]) delete this.tradeReady[team];
+    else this.tradeReady[team] = true;
+    this.touch();
+  }
+  startMini(userId, mode) {
+    this.requireHost(userId);
+    this.requireTrading();
+    const unsoldIds = [...this.catalog.keys()].filter((id) => !this.sold[id]);
+    let ids = unsoldIds;
+    if (mode === 'starred') {
+      const want = new Set(this.released);
+      for (const t of this.claimedTeams) for (const id of this.wishlists[t] || []) want.add(id);
+      ids = unsoldIds.filter((id) => want.has(id));
+      if (!ids.length) throw new GameError('Nothing released or starred. Use the full pool or star some players.');
+    }
+    const players = ids.map((id) => this.catalog.get(id));
+    const queue = buildQueue(players, { ...this.settings, poolSize: 'full' });
+    // released players open the mini auction, like the real thing's headline names
+    const rel = new Set(this.released);
+    this.queue = [
+      ...queue.filter((q) => rel.has(q.id)).map((q) => ({ id: q.id, set: 'Released players' })),
+      ...queue.filter((q) => !rel.has(q.id)).map((q) => ({ id: q.id, set: `Mini · ${q.set}` })),
+    ];
+    for (const o of this.offers) if (o.status === 'pending') o.status = 'void';
+    this.totalInPool = this.queue.length;
+    this.stage = 'mini';
+    this.status = 'auction';
+    this.round = 'main';
+    this.unsold = [];
+    this.done = {};
+    this.held = null;
+    this.paused = false;
+    for (const t of this.claimedTeams) this.wishlists[t] = [];
+    this.addChat(null, `Mini auction started with ${this.queue.length} players. Purses carry over from the mega auction and trades.`);
+    this.nextPlayer();
+  }
+
+  // ---------- after the final verdict ----------
+  restartGame(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'results' || !this.final) throw new GameError('Finish the current game first.');
+    Object.assign(this, {
+      status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
+      wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
+      judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
+    });
+    store.clearPurchases(this.code);
+    this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. Teams can be changed in the lobby.`);
+    this.touch();
+  }
+  endGame(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'results' || !this.final) throw new GameError('Finish the current game first.');
+    this.ended = true;
+    this.addChat(null, 'Host ended the game. GG!');
+    this.touch();
+  }
+
+  // ---------- team building ----------
+  squadPlayers(team) {
+    return this.squad(team).map((s) => ({ ...this.catalog.get(s.id), price: s.price }));
+  }
+  saveLineup(userId, lineup, submit) {
+    const team = this.teamOf(userId);
+    if (this.status !== 'building') throw new GameError('Team building is not open.');
+    const squad = this.squadPlayers(team);
+    const clean = validateLineup(lineup, squad, this.settings, !!submit);
+    this.lineups[team] = { ...clean, submitted: !!submit };
+    store.saveLineup(this.code, team, clean, !!submit);
+    this.touch();
+  }
+  unsubmit(userId) {
+    const team = this.teamOf(userId);
+    if (this.status !== 'building') throw new GameError('Team building is not open.');
+    if (this.lineups[team]) this.lineups[team].submitted = false;
+    this.touch();
+  }
+  backToAuction(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'building') throw new GameError('Can only reopen from team building.');
+    this.status = 'auction';
+    this.round = 'accelerated';
+    this.held = 'exhausted';
+    this.addChat(null, 'Host reopened the auction. Star players for an accelerated round.');
+    this.touch();
+  }
+  async judge(userId, judgeFn) {
+    this.requireHost(userId);
+    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    const teams = this.claimedTeams.filter((t) => this.squad(t).length > 0);
+    if (!teams.length) throw new GameError('Nobody bought anyone!');
+    this.status = 'judging';
+    this.judgeError = null;
+    const entries = teams.map((t) => {
+      const squad = this.squadPlayers(t);
+      let lu = this.lineups[t];
+      let auto = false;
+      if (!lu || !lu.submitted) {
+        try {
+          lu = validateLineup(lu || {}, squad, this.settings, true);
+        } catch {
+          lu = autoLineup(squad, this.settings);
+          auto = true;
+        }
+      }
+      this.lineups[t] = { ...lu, submitted: true, auto };
+      const owner = [...this.members.values()].find((m) => m.team === t);
+      return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t) };
+    });
+    this.touch();
+    try {
+      const { result, judge } = await judgeFn(entries, this.settings);
+      this.result = { ...result, judge, ts: Date.now(), stage: this.stage, lineups: JSON.parse(JSON.stringify(this.lineups)) };
+      store.saveResult(this.code, this.gameNo, this.stage, judge, this.result);
+      this.status = 'results';
+      this.votes = {};
+      if (this.stage === 'mega') this.megaResult = this.result;
+      else this.final = true;
+      if (this.final) this.history.unshift({ gameNo: this.gameNo, winner: this.result.winner, ts: Date.now() });
+      this.fx(this, { type: 'results' });
+    } catch (e) {
+      this.judgeError = String(e.message || e);
+      this.status = 'building';
+    }
+    this.touch();
+  }
+
+  // ---------- state & persistence ----------
+  touch(save = true) {
+    this.emit(this);
+    if (save) this.scheduleSave();
+  }
+  scheduleSave() {
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      try {
+        store.saveRoom(this.code, this.hostId, this.status, this.settings, this.toJSON(), this.createdAt);
+      } catch (e) {
+        console.error('save failed', this.code, e.message);
+      }
+    }, 400);
+  }
+  toJSON() {
+    return {
+      status: this.status, settings: this.settings, queue: this.queue, totalInPool: this.totalInPool,
+      current: this.current, sold: this.sold, unsold: this.unsold, wishlists: this.wishlists, done: this.done,
+      paused: this.paused, held: this.held, round: this.round, log: this.log, chat: this.chat,
+      lineups: this.lineups, result: this.result, createdAt: this.createdAt,
+      gameNo: this.gameNo, stage: this.stage, megaResult: this.megaResult, votes: this.votes, cash: this.cash,
+      released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
+      final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
+      members: [...this.members.values()].map(({ sockets, ...m }) => m),
+    };
+  }
+  static fromJSON(code, hostId, data, catalog, emit) {
+    const r = new Room({ code, hostId, catalog, emit });
+    Object.assign(r, {
+      status: data.status, settings: { ...DEFAULT_SETTINGS, ...data.settings }, queue: data.queue || [],
+      totalInPool: data.totalInPool || 0, current: data.current, sold: data.sold || {}, unsold: data.unsold || [],
+      wishlists: data.wishlists || {}, done: data.done || {}, held: data.held || null, round: data.round || 'main',
+      log: data.log || [], chat: data.chat || [], lineups: data.lineups || {}, result: data.result || null,
+      createdAt: data.createdAt || Date.now(),
+      gameNo: data.gameNo || 1, stage: data.stage || 'mega', megaResult: data.megaResult || null, votes: data.votes || {},
+      cash: data.cash || {}, released: data.released || [], releasedFrom: data.releasedFrom || {}, offers: data.offers || [],
+      tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
+      _offerSeq: data.offerSeq || 1,
+    });
+    for (const m of data.members || []) r.members.set(m.userId, { ...m, sockets: new Set() });
+    if (r.status === 'judging') r.status = 'building';
+    if (r.status === 'auction') {
+      // Come back paused after a server restart; the host resumes.
+      r.paused = true;
+      if (r.current && r.current.phase === 'bidding') r.current.remaining = Math.max(r.current.duration || 5000, 5000);
+      else if (r.current) r.current.pendingNext = true;
+    }
+    return r;
+  }
+
+  stateFor(userId) {
+    const me = this.members.get(userId);
+    const myTeam = me?.team || null;
+    const c = this.current;
+    const teams = TEAMS.map((t) => {
+      const owner = [...this.members.values()].find((m) => m.team === t.code);
+      const st = this.teamStats(t.code);
+      return {
+        ...t,
+        owner: owner ? { userId: owner.userId, name: owner.name, online: owner.sockets.size > 0 } : null,
+        ...st,
+        players: this.squad(t.code),
+        done: !!this.done[t.code],
+        lineupSubmitted: !!this.lineups[t.code]?.submitted,
+        voted: t.code in this.votes ? this.votes[t.code] : null,
+        tradeReady: !!this.tradeReady[t.code],
+      };
+    });
+    let current = null;
+    if (c) {
+      const min = c.phase === 'bidding' ? this.minNextBid() : null;
+      current = {
+        id: c.id, set: c.set, phase: c.phase, bid: c.bid, history: c.history, bidders: c.bidders, passes: c.passes,
+        endsAt: c.endsAt, duration: c.duration, remaining: c.remaining ?? null, resultUntil: c.resultUntil || null,
+        minBid: min, reason: c.reason || null,
+        myBlock: myTeam && c.phase === 'bidding' ? this.canAfford(myTeam, min, this.catalog.get(c.id)) : null,
+      };
+    }
+    return {
+      code: this.code,
+      serverNow: Date.now(),
+      status: this.status,
+      settings: this.settings,
+      hostId: this.hostId,
+      me: me ? { userId, name: me.name, team: myTeam, isHost: userId === this.hostId } : null,
+      members: [...this.members.values()].map((m) => ({ userId: m.userId, name: m.name, team: m.team, online: m.sockets.size > 0, isHost: m.userId === this.hostId })),
+      teams,
+      current,
+      paused: this.paused,
+      held: this.held,
+      round: this.round,
+      upcoming: this.queue.slice(0, 12),
+      sets: this.status === 'auction' ? this.groupSets(this.queue) : this.status === 'lobby' ? this.setsPreview() : [],
+      queueLength: this.queue.length,
+      remainingIds: this.queue.map((q) => q.id),
+      totalInPool: this.totalInPool,
+      unsold: this.unsold,
+      log: this.log.slice(0, 60),
+      chat: this.chat.slice(-50),
+      myWishlist: myTeam ? this.wishlists[myTeam] || [] : [],
+      wishCounts: ['auction', 'trading'].includes(this.status) ? this.wishCounts() : {},
+      myLineup: myTeam ? this.lineups[myTeam] || null : null,
+      result: this.status === 'results' ? this.result : null,
+      judgeError: this.judgeError,
+      gameNo: this.gameNo,
+      stage: this.stage,
+      final: this.final,
+      ended: this.ended,
+      history: this.history.slice(0, 10),
+      megaResult: this.status === 'results' && this.stage === 'mini' ? this.megaResult : null,
+      released: this.released,
+      offers: this.offers.slice(0, 60),
+      voice: this.voiceList ? this.voiceList() : [],
+    };
+  }
+  // Consecutive queue entries grouped into sets: [{ name, ids }]
+  groupSets(queue) {
+    const out = [];
+    for (const q of queue) {
+      const last = out[out.length - 1];
+      if (last && last.name === q.set) last.ids.push(q.id);
+      else out.push({ name: q.set, ids: [q.id] });
+    }
+    return out;
+  }
+  // What the set order will look like, shown in the lobby before the auction starts
+  setsPreview() {
+    const key = this.settings.poolSize;
+    if (this._previewKey !== key) {
+      this._previewKey = key;
+      this._preview = this.groupSets(buildQueue([...this.catalog.values()], { ...this.settings, shuffleSets: false }));
+    }
+    return this._preview;
+  }
+  wishCounts() {
+    const counts = {};
+    for (const t of this.claimedTeams) for (const id of this.wishlists[t] || []) counts[id] = (counts[id] || 0) + 1;
+    return counts;
+  }
+  dispose() {
+    clearTimeout(this._timer);
+    clearTimeout(this._gapTimer);
+    clearTimeout(this._saveTimer);
+    clearTimeout(this._hostTimer);
+  }
+}
+
+module.exports = { Room, GameError };

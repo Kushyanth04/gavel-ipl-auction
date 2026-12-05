@@ -1,0 +1,41 @@
+// Checks the Claude judge path with a mocked API response, plus the prompt text.
+process.env.ANTHROPIC_API_KEY = 'test-key';
+const { PLAYERS } = require('../src/data/players');
+const { TEAMS, DEFAULT_SETTINGS } = require('../src/game/constants');
+const { autoLineup } = require('../src/game/lineup');
+const { judgeTeams, buildPrompt } = require('../src/game/judge');
+
+const pick = (names) => names.map((n) => ({ ...PLAYERS.find((p) => p.name === n), price: 200 }));
+const sqA = pick(['Virat Kohli', 'Shubman Gill', 'Rishabh Pant', 'Hardik Pandya', 'Jasprit Bumrah', 'Kuldeep Yadav', 'Rashid Khan', 'Travis Head', 'Axar Patel', 'Arshdeep Singh', 'Mohammed Siraj', 'Rinku Singh', 'Trent Boult']);
+const sqB = pick(['Rohit Sharma', 'Yashasvi Jaiswal', 'KL Rahul', 'Suryakumar Yadav', 'Ravindra Jadeja', 'Pat Cummins', 'Varun Chakaravarthy', 'Jos Buttler', 'Sunil Narine', 'Harshal Patel', 'Mohammed Shami', 'Shivam Dube']);
+const entry = (code, squad, owner) => ({
+  team: TEAMS.find((t) => t.code === code), owner, squad, lineup: autoLineup(squad, DEFAULT_SETTINGS), autoPicked: false,
+  stats: { spent: squad.length * 200, purseLeft: 12000 - squad.length * 200, overseas: squad.filter((p) => p.overseas).length },
+});
+const entries = [entry('CSK', sqA, 'Kush'), entry('MI', sqB, 'Ravi')];
+
+let captured = null;
+global.fetch = async (url, opts) => {
+  captured = JSON.parse(opts.body);
+  const text = '```json\n' + JSON.stringify({
+    winner: 'MI', headline: 'MI edge it', summary: 'Close.',
+    teams: [
+      { team: 'CSK', score: 84, batting: 8, bowling: 9, balance: 8, impact: 7, captaincy: 8, strengths: ['Bumrah'], weaknesses: ['x'], keyPlayer: 'Jasprit Bumrah', verdict: 'Good' },
+      { team: 'MI', score: 88, batting: 9, bowling: 8, balance: 9, impact: 8, captaincy: 9, strengths: ['Narine'], weaknesses: ['y'], keyPlayer: 'Sunil Narine', verdict: 'Better' },
+    ],
+    ranking: ['MI', 'CSK'], awards: [{ title: 'Steal', detail: 'Varun' }],
+  }) + '\n```';
+  return { ok: true, json: async () => ({ content: [{ type: 'text', text }] }) };
+};
+
+(async () => {
+  const { result, judge } = await judgeTeams(entries, DEFAULT_SETTINGS);
+  if (result.winner !== 'MI' || result.teams[0].team !== 'MI' || !judge.startsWith('claude')) throw new Error('bad parse ' + JSON.stringify(result));
+  if (!captured.model || captured.messages[0].content.length < 500) throw new Error('bad request');
+  // failure path falls back to offline judge
+  global.fetch = async () => ({ ok: false, status: 500, text: async () => 'boom' });
+  const fb = await judgeTeams(entries, DEFAULT_SETTINGS);
+  if (fb.judge !== 'offline' || !fb.result.winner) throw new Error('fallback failed');
+  console.log(buildPrompt(entries, DEFAULT_SETTINGS).split('\n').slice(14, 34).join('\n'));
+  console.log('\nJUDGE TESTS OK  (model:', captured.model + ')');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,13 @@
+# One-click Render blueprint (free plan). Note: free services have no persistent disk,
+# so room history resets when the service restarts or sleeps. Fine for game nights.
+services:
+  - type: web
+    name: gavel-ipl-auction
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DB_PATH
+        value: /tmp/auction.db

@@ -1,0 +1,22 @@
+{
+  "name": "gavel-ipl-auction",
+  "version": "1.0.0",
+  "description": "Live IPL-style auction game for friends with Playing XI builder and AI judge",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning test/judge.test.js && node --disable-warning=ExperimentalWarning test/sim.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
