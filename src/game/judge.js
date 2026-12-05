@@ -110,14 +110,23 @@ function normalise(result, entries) {
   };
 }
 
-async function claudeJudge(entries, settings) {
-  const key = process.env.ANTHROPIC_API_KEY;
+// Aborts on our own timeout or when the host stops the judge
+function linkedAbort(outer, ms) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+  const timer = setTimeout(() => controller.abort(), ms);
+  const stop = () => controller.abort();
+  outer?.addEventListener('abort', stop);
+  return { signal: controller.signal, done: () => { clearTimeout(timer); outer?.removeEventListener('abort', stop); } };
+}
+
+async function claudeJudge(entries, settings, opts = {}) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const { signal, done } = linkedAbort(opts.signal, 90000);
+  opts.onProgress?.({ phase: 'sending', attempt: 1, of: 1, model: MODEL, msg: `Sent every XI to Claude (${MODEL}). Waiting for the verdict…` });
   try {
     const res = await fetch(API_URL, {
       method: 'POST',
-      signal: controller.signal,
+      signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: MODEL,
@@ -128,9 +137,10 @@ async function claudeJudge(entries, settings) {
     if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    opts.onProgress?.({ phase: 'reading', msg: 'Verdict received. Reading it…' });
     return normalise(extractJson(text), entries);
   } finally {
-    clearTimeout(timer);
+    done();
   }
 }
 
@@ -260,14 +270,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class BusyError extends Error {}
 
-async function geminiCall(model, prompt) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+async function geminiCall(model, prompt, outerSignal) {
+  const { signal, done } = linkedAbort(outerSignal, 75000);
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
-      signal: controller.signal,
+      signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -284,25 +293,34 @@ async function geminiCall(model, prompt) {
     if (!text) throw new Error(`Gemini returned no text (${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || 'unknown'})`);
     return text;
   } finally {
-    clearTimeout(timer);
+    done();
   }
 }
 
 // Busy/overloaded errors are on Google's side, so wait and retry, then try the lighter model.
 // Kept to 4 calls max because failed calls can still count against free-tier limits.
-async function geminiJudge(entries, settings) {
+async function geminiJudge(entries, settings, opts = {}) {
   const prompt = buildPrompt(entries, settings);
   const plan = [[GEMINI_MODEL, 0], [GEMINI_MODEL, 3000], [GEMINI_FALLBACK, 2000], [GEMINI_FALLBACK, 6000]];
+  const say = (p) => opts.onProgress?.(p);
   let last;
-  for (const [model, wait] of plan) {
-    if (wait) await sleep(wait);
+  for (const [i, [model, wait]] of plan.entries()) {
+    if (opts.signal?.aborted) throw new Error('stopped');
+    if (wait) {
+      say({ phase: 'retrying', attempt: i + 1, of: plan.length, model, msg: `${last instanceof BusyError ? 'Gemini is busy' : 'That reply was unreadable'}. Trying again in ${Math.round(wait / 1000)}s${model !== plan[0][0] ? ' with a lighter model' : ''}…` });
+      await sleep(wait);
+      if (opts.signal?.aborted) throw new Error('stopped');
+    }
+    say({ phase: 'sending', attempt: i + 1, of: plan.length, model, msg: `Sent every XI to Gemini (${model}). Waiting for the verdict…` });
     try {
-      const text = await geminiCall(model, prompt);
+      const text = await geminiCall(model, prompt, opts.signal);
+      say({ phase: 'reading', msg: 'Verdict received. Reading it…' });
       const result = normalise(extractJson(text), entries);
       result.model = model;
       return result;
     } catch (e) {
       last = e;
+      if (opts.signal?.aborted) throw e;
       console.error('Gemini attempt failed:', e.message.slice(0, 160));
       if (!(e instanceof BusyError) && !/JSON/.test(e.message)) break; // bad key etc: retrying won't help
     }
@@ -329,11 +347,11 @@ function parseReply(text, entries) {
   return normalise(extractJson(text), entries);
 }
 
-async function judgeTeams(entries, settings) {
+async function judgeTeams(entries, settings, opts = {}) {
   const name = aiJudgeName();
   if (!name) return builtinJudge(entries);
   try {
-    const result = name.startsWith('claude') ? await claudeJudge(entries, settings) : await geminiJudge(entries, settings);
+    const result = name.startsWith('claude') ? await claudeJudge(entries, settings, opts) : await geminiJudge(entries, settings, opts);
     // report the Gemini model that actually answered (main or the lighter fallback)
     return { result, judge: result.model ? `gemini:${result.model}` : name };
   } catch (e) {

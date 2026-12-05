@@ -142,7 +142,11 @@ app.get('/api/ice', async (_req, res) => {
 app.get('/api/rooms/:code', (req, res) => {
   const room = rooms.get(String(req.params.code).toUpperCase());
   if (!room) return res.status(404).json({ error: 'Room not found' });
-  res.json({ code: room.code, status: room.status, members: room.members.size, taken: room.claimedTeams });
+  res.json({
+    code: room.code, status: room.status, members: room.members.size, taken: room.claimedTeams,
+    // seats for "rejoin as" on the join screen (names and teams only)
+    seats: [...room.members.values()].filter((m) => m.team).map((m) => ({ name: m.name, team: m.team, online: m.sockets.size > 0 })),
+  });
 });
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
 app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
@@ -168,14 +172,14 @@ io.on('connection', (socket) => {
     if (!room || !userId) throw new GameError('Join a room first.');
     return room;
   };
-  const attach = (r, uid, name) => {
+  const attach = (r, uid, name, claimTeam) => {
     if (room && room !== r) {
       room.leaveSocket(userId, socket.id);
       socket.leave(`room:${room.code}`);
     }
     room = r;
     userId = uid;
-    r.join(uid, name, socket.id);
+    return r.join(uid, name, socket.id, claimTeam);
     socket.join(`room:${r.code}`);
   };
   const cleanId = (id) => {
@@ -192,15 +196,18 @@ io.on('connection', (socket) => {
     r.addChat(null, `${r.members.get(uid).name} created the room.`);
     return { code: r.code };
   });
-  handle('room:join', ({ code, userId: uid, name }) => {
+  handle('room:join', ({ code, userId: uid, name, claimTeam }) => {
     uid = cleanId(uid);
     const r = rooms.get(String(code || '').toUpperCase().trim());
     if (!r) throw new GameError('Room not found. Check the code.');
     const isNew = !r.members.has(uid);
-    if (isNew && r.status !== 'lobby' && r.members.size >= 16) throw new GameError('Room is full.');
-    attach(r, uid, name);
-    if (isNew) r.addChat(null, `${r.members.get(uid).name} joined${r.status !== 'lobby' ? ' as a spectator' : ''}.`);
-    return { code: r.code };
+    if (isNew && r.status !== 'lobby' && r.members.size >= 16 && !claimTeam) throw new GameError('Room is full.');
+    const m = attach(r, uid, name, claimTeam ? String(claimTeam) : null);
+    if (m.reclaimed) {
+      delete m.reclaimed;
+      r.addChat(null, `${m.name} is back${m.team ? ` (${m.team})` : ''}.`);
+    } else if (isNew) r.addChat(null, `${m.name} joined${r.status !== 'lobby' ? ' as a spectator' : ''}.`);
+    return { code: r.code, team: m.team || null };
   });
 
   handle('team:pick', ({ team }) => needRoom().pickTeam(userId, team ?? null));
@@ -248,8 +255,10 @@ io.on('connection', (socket) => {
   handle('host:judgeManual', ({ text }) => needRoom().judgeManual(userId, text, parseReply));
   handle('host:judge', ({ mode }) => {
     const r = needRoom();
-    r.judge(userId, mode === 'builtin' ? builtinJudge : judgeTeams).catch((e) => console.error('judge', e));
+    if (mode === 'builtin' && r.status === 'judging') { r.requireHost(userId); r.stopJudging(null); } // "stop and use the quick judge"
+    r.judge(userId, mode === 'builtin' ? builtinJudge : judgeTeams, mode === 'builtin' ? 'builtin' : 'ai').catch((e) => console.error('judge', e));
   });
+  handle('host:cancelJudge', () => needRoom().cancelJudge(userId));
 
   // post-mega flow
   handle('vote', ({ yes }) => needRoom().vote(userId, yes));

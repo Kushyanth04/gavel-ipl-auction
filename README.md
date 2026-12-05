@@ -141,6 +141,8 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 ## Extras
 
+- **Never stuck judging:** the judging screen shows live steps (packed, sent to Gemini/Claude with the try number, retrying when busy, reading the verdict), elapsed time and a bar up to the automatic give-up at 2:30. The host can switch to their own Claude / ChatGPT, run the quick built-in judge, or stop at any time.
+- **Getting your seat back:** the same phone and browser rejoin automatically. On a different phone or browser, open the room link and tap your team under "Already playing in this room?" (or join with the same name). Only seats whose owner is offline can be taken back.
 - **Awards** on every results page: best pick of the auction, most overpaid, biggest bidding war, Moneyball (best score per crore) and best Impact Player call, each with the owner, team, player and a one-line reason.
 - **Emoji reactions:** tap 😀 (bottom right) to send 🔥 😂 💸 😱 👏 🤡. One per person every 2 seconds, repeats stack into a counter, max 6 on screen, and 🙈 hides them.
 - **Team card:** "Share my team card" on the results page makes an image of your XI, score, rank and points, ready for WhatsApp (shares on phones, downloads on desktop).

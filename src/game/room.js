@@ -3,6 +3,7 @@ const { computeAwards } = require('./awards');
 const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
+const JUDGE_LIMIT = 150000; // ms before an AI judge run is given up
 
 const MAX_CHAT = 80;
 const MAX_LOG = 400;
@@ -118,9 +119,37 @@ class Room {
   }
 
   // ---------- membership ----------
-  join(userId, name, socketId) {
+  // A player who comes back on another browser or phone gets their old seat (team, host role)
+  // back: by tapping it on the join screen (claimTeam), or automatically when they use the same
+  // name. Only seats whose owner is offline can be taken, so nobody steals a connected player's team.
+  reclaimSeat(userId, name, claimTeam) {
+    const lower = name.toLowerCase();
+    const seat = [...this.members.values()].find((x) => x.team && (claimTeam ? x.team === claimTeam : x.name.toLowerCase() === lower));
+    if (!seat || seat.userId === userId) return null;
+    if (seat.sockets.size > 0) {
+      if (claimTeam) throw new GameError(`${seat.name} is still connected on another device. Close Gavel there, then try again.`);
+      return null;
+    }
+    this.members.delete(seat.userId);
+    if (this.hostId === seat.userId) this.hostId = userId;
+    seat.userId = userId;
+    seat.isHost = userId === this.hostId;
+    this.members.set(userId, seat);
+    seat.reclaimed = true;
+    return seat;
+  }
+  join(userId, name, socketId, claimTeam = null) {
     name = String(name || '').trim().slice(0, 20) || 'Player';
     let m = this.members.get(userId);
+    if (!m || (!m.team && claimTeam)) {
+      // a spectator on this device can also claim their old seat
+      const prev = m;
+      const seat = this.reclaimSeat(userId, name, claimTeam);
+      if (seat) {
+        if (prev) for (const sid of prev.sockets) seat.sockets.add(sid);
+        m = seat;
+      }
+    }
     if (!m) {
       if (this.members.size >= 16) throw new GameError('Room is full.');
       m = { userId, name, team: null, isHost: userId === this.hostId, joinedAt: Date.now(), sockets: new Set() };
@@ -131,7 +160,6 @@ class Room {
     m.sockets.add(socketId);
     if (userId === this.hostId && this._hostTimer) {
       clearTimeout(this._hostTimer);
-    clearTimeout(this._rtmTimer);
       this._hostTimer = null;
     }
     store.saveMember(this.code, m);
@@ -910,21 +938,58 @@ class Room {
     }
     this.applyResult(result, 'manual');
   }
-  async judge(userId, judgeFn) {
+  // AI judging shows live progress, can be stopped by the host, and gives up on its own after
+  // JUDGE_LIMIT so the room never gets stuck on the deliberating screen.
+  async judge(userId, judgeFn, label = 'ai') {
     this.requireHost(userId);
     if (this.status !== 'building') throw new GameError('Judging starts after team building.');
     const entries = this.buildJudgeEntries();
+    const token = (this._judgeToken = (this._judgeToken || 0) + 1);
+    const abort = new AbortController();
+    this._judgeAbort = abort;
     this.status = 'judging';
     this.judgeError = null;
+    this.judgeStatus = { kind: label, startedAt: Date.now(), limit: JUDGE_LIMIT, phase: 'starting', msg: 'Packing up every XI for the judge…' };
     this.touch();
+    clearTimeout(this._judgeTimer);
+    this._judgeTimer = setTimeout(() => {
+      if (this._judgeToken !== token || this.status !== 'judging') return;
+      this.stopJudging('The AI judge took too long, so it was stopped. Try again, paste the prompt into your own Claude / ChatGPT, or use the quick built-in judge.');
+    }, JUDGE_LIMIT);
+    const onProgress = (p) => {
+      if (this._judgeToken !== token || this.status !== 'judging') return;
+      this.judgeStatus = { ...this.judgeStatus, ...p };
+      this.touch(false);
+    };
     try {
-      const { result, judge } = await judgeFn(entries, this.settings);
+      const { result, judge } = await judgeFn(entries, this.settings, { onProgress, signal: abort.signal });
+      if (this._judgeToken !== token || this.status !== 'judging') return; // stopped meanwhile
+      clearTimeout(this._judgeTimer);
+      this.judgeStatus = null;
       this.applyResult(result, judge);
     } catch (e) {
+      if (this._judgeToken !== token || this.status !== 'judging') return;
+      clearTimeout(this._judgeTimer);
       this.judgeError = String(e.message || e);
+      this.judgeStatus = null;
       this.status = 'building';
       this.touch();
     }
+  }
+  stopJudging(reason) {
+    this._judgeToken = (this._judgeToken || 0) + 1;
+    this._judgeAbort?.abort();
+    clearTimeout(this._judgeTimer);
+    this.judgeStatus = null;
+    this.status = 'building';
+    this.judgeError = reason || null;
+    this.touch();
+  }
+  cancelJudge(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'judging') throw new GameError('The judge is not running.');
+    this.stopJudging(null);
+    this.addChat(null, 'Host stopped the AI judge.');
   }
   applyResult(result, judge) {
     this.judgeError = null;
@@ -1165,6 +1230,7 @@ class Room {
       myLineup: myTeam ? this.lineups[myTeam] || null : null,
       result: this.status === 'results' ? this.result : null,
       judgeError: this.judgeError,
+      judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,
       gameNo: this.gameNo,
       stage: this.stage,
       final: this.final,
@@ -1233,6 +1299,7 @@ class Room {
     clearTimeout(this._saveTimer);
     clearTimeout(this._hostTimer);
     clearTimeout(this._rtmTimer);
+    clearTimeout(this._judgeTimer);
   }
 }
 

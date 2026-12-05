@@ -162,6 +162,7 @@
     render();
     renderVoice();
     renderReactBar();
+    renderSeatBanner();
     syncWakeLock();
   });
   socket.on('fx', (fx) => {
@@ -202,10 +203,10 @@
     }
   }
 
-  async function joinRoom(code, name, silent = false) {
+  async function joinRoom(code, name, silent = false, claimTeam = null) {
     if (ui.joining) return;
     ui.joining = true;
-    const res = await call('room:join', { code, userId, name }, silent);
+    const res = await call('room:join', { code, userId, name, claimTeam }, silent);
     ui.joining = false;
     if (res.ok) {
       localStorage.setItem('ipl_name', name);
@@ -259,7 +260,8 @@
     if (!S) return renderHome();
     if (S.status === 'lobby') return renderLobby();
     if (S.status === 'auction') return renderAuction();
-    if (S.status === 'building' || S.status === 'judging') return renderBuilding();
+    if (S.status === 'judging') return renderJudging();
+    if (S.status === 'building') return renderBuilding();
     if (S.status === 'results') return renderResults();
     if (S.status === 'trading') return renderTrading();
     if (S.status === 'retention') return renderRetention();
@@ -320,7 +322,7 @@
           <label class="field">Your name<input id="nameJ" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
           <input id="codeJ" type="hidden" value="${esc(code)}" />
           <button class="btn gold block big" id="joinBtn">Join the room</button>
-          <p class="hint">You'll pick a free franchise in the lobby.</p></div>` : ''}
+          <p class="hint">You'll pick a free franchise in the lobby.</p><div id="seatList"></div></div>` : ''}
         <div class="card pad">
           <h2>${code ? 'Or start your own room' : 'Start a room'}</h2>
           <label class="field">Your name<input id="nameC" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
@@ -371,6 +373,42 @@
     };
     $('#codeJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
     $('#nameJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
+    if (code) loadSeats(code);
+  }
+  // "Were you playing?" Offline team owners can be reclaimed from any phone or browser
+  async function loadSeats(code) {
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+      if (!res.ok) return;
+      const info = await res.json();
+      const free = (info.seats || []).filter((x) => !x.online);
+      const box = $('#seatList');
+      if (!box || !free.length) return;
+      box.innerHTML = `<div class="seat-box"><div class="small" style="font-weight:700">Already playing in this room?</div>
+        <div class="small muted" style="margin-bottom:8px">Tap your team to get your seat back on this device.</div>
+        <div class="row wrap" style="gap:6px">${free.map((x) => `<button class="btn sm" data-seat="${esc(x.team)}" data-name="${esc(x.name)}">${teamBadge(x.team)} ${esc(x.name)}</button>`).join('')}</div></div>`;
+      box.onclick = (e) => {
+        const b = e.target.closest('[data-seat]');
+        if (b) joinRoom(code, b.dataset.name, false, b.dataset.seat);
+      };
+    } catch { /* fine */ }
+  }
+  // In the room as a spectator while a team's owner is offline: offer to take that seat back
+  function renderSeatBanner() {
+    let el = $('#seatBanner');
+    const offline = S && S.me && !S.me.team ? S.members.filter((m) => m.team && !m.online) : [];
+    if (!offline.length || ui.seatBannerHidden) { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'seatBanner';
+      document.body.appendChild(el);
+      el.onclick = (e) => {
+        if (e.target.closest('[data-x]')) { ui.seatBannerHidden = true; return el.remove(); }
+        const b = e.target.closest('[data-seat]');
+        if (b) joinRoom(S.code, b.dataset.name, false, b.dataset.seat);
+      };
+    }
+    el.innerHTML = `<span class="small">Were you playing? Get your seat back:</span>${offline.map((m) => `<button class="btn sm" data-seat="${esc(m.team)}" data-name="${esc(m.name)}">${teamBadge(m.team)} ${esc(m.name)}</button>`).join('')}<button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
   }
 
   // ---------- lobby ----------
@@ -968,13 +1006,6 @@
       bindTopbar();
       $('.builder').addEventListener('pointerdown', onDragStart);
     }
-    if (S.status === 'judging') {
-      $('#hostJudge').innerHTML = '';
-      $('.builder').innerHTML = `<div class="card pad" style="grid-column:1/-1;text-align:center;padding:60px 20px"><div style="font-size:56px;animation:pulse 1.2s infinite">⚖️</div>
-        <h2 style="font-size:40px;margin:10px 0">The judge is deliberating…</h2><p class="muted">Weighing batting, bowling, balance, how each XI handles different IPL pitches, Impact Player calls and captaincy.</p></div>`;
-      view = 'judging';
-      return;
-    }
     const team = S.me.team;
     const mine = S.teams.find((t) => t.code === team);
     $('#hostJudge').innerHTML = S.me.isHost ? `<button class="btn sm" id="reopenBtn">Reopen auction</button>` : '';
@@ -1207,6 +1238,58 @@
     }
     return false;
   }
+
+  // ---------- judging in progress ----------
+  // Live status from the server (packing, sent, retrying, reading), a time bar with the automatic
+  // give-up point, and host escape hatches so the room can't get stuck here.
+  function renderJudging() {
+    const fresh = setView('judging', `${topbar()}<div class="page"><div class="card pad judging-card" id="judgeCard"></div>
+      <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>`);
+    if (fresh) bindTopbar();
+    const js = S.judgeStatus || { phase: 'starting', kind: 'ai' };
+    const who = js.kind === 'builtin' ? 'the built-in scorer' : META.aiJudge?.startsWith('gemini') ? 'Gemini' : META.aiJudge?.startsWith('claude') ? 'Claude' : 'the judge';
+    const stepNo = { starting: 0, sending: 1, retrying: 1, reading: 2 }[js.phase] ?? 0;
+    const steps = ['Every XI packed up', `Sent to ${who}${js.of > 1 ? ` · try ${js.attempt} of ${js.of}` : ''}`, 'Verdict received, reading it'];
+    morph($('#judgeCard'), `<div class="jhead"><div class="jscale">⚖️</div>
+        <h2>The judge is deliberating…</h2>
+        <p class="muted">Weighing batting, bowling, balance, how each XI handles different IPL pitches, Impact Player calls and captaincy.</p></div>
+      <ol class="jsteps">${steps.map((t, i) => `<li class="${i < stepNo ? 'done' : i === stepNo ? (js.phase === 'retrying' ? 'warn' : 'now') : ''}"><span class="dot">${i < stepNo ? '✓' : i + 1}</span>${esc(t)}</li>`).join('')}</ol>
+      <div class="jmsg ${js.phase === 'retrying' ? 'warn' : ''}">${esc(js.msg || '')}</div>
+      <div class="jbar"><i id="jbarFill" data-live></i></div>
+      <div class="row small muted"><span id="jtime" data-live>0:00</span><span class="spacer"></span><span>Stops on its own at ${Math.floor((js.limit || 150000) / 60000)}:${String(Math.round(((js.limit || 150000) % 60000) / 1000)).padStart(2, '0')}</span></div>
+      <div id="jwarn" class="jwarn" data-live></div>
+      ${S.me.isHost ? `<div class="jactions"><div class="small muted" style="width:100%">Taking too long? Switch judges:</div>
+        <button class="btn" id="jChat">📋 Use my Claude / ChatGPT</button><button class="btn" id="jQuick">⚡ Quick built-in judge</button><button class="btn red sm" id="jStop">Stop</button></div>`
+        : '<p class="small muted" style="margin-top:14px">If this takes too long, the host can switch to another judge.</p>'}`);
+    if (S.me.isHost) {
+      $('#jChat').onclick = async () => {
+        const r = await call('host:cancelJudge');
+        if (r.ok || S.status === 'building') openChatJudge();
+      };
+      $('#jQuick').onclick = () => call('host:judge', { mode: 'builtin' });
+      $('#jStop').onclick = async () => {
+        if (await confirmBox('Stop the judge?', 'Everyone goes back to their XIs. You can judge again any time.', 'Stop', true)) call('host:cancelJudge');
+      };
+    }
+    renderTabs(['squads', 'chat']);
+    tickJudging();
+  }
+  function tickJudging() {
+    const js = S?.status === 'judging' ? S.judgeStatus : null;
+    const tEl = $('#jtime');
+    if (!js || !tEl) return;
+    const elapsed = Math.max(0, Date.now() + clockOffset - js.startedAt);
+    const limit = js.limit || 150000;
+    const sec = Math.floor(elapsed / 1000);
+    tEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} elapsed`;
+    const fill = $('#jbarFill');
+    fill.style.width = `${Math.min(100, (elapsed / limit) * 100)}%`;
+    fill.style.background = elapsed > limit * 0.66 ? 'var(--ball)' : elapsed > 30000 ? '#FF8A1F' : 'var(--amber)';
+    $('#jwarn').textContent = elapsed > 30000
+      ? (S.me.isHost ? 'This is taking longer than usual. Free AI tiers get busy; you can switch judges below.' : 'Taking longer than usual…')
+      : '';
+  }
+  setInterval(tickJudging, 500);
 
   // ---------- judge with your own AI app (copy / paste) ----------
   function openChatJudge() {
