@@ -70,9 +70,9 @@ It's a single Node process with WebSockets and one SQLite file, so any host that
 
 ### Option B: Render free tier (zero cost, no history)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/YOUR_GITHUB_USERNAME/gavel-ipl-auction)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Kushyanth04/gavel-ipl-auction)
 
-(Replace `YOUR_GITHUB_USERNAME` in this link with your GitHub username after pushing.)
+Tap the button, sign in to Render with GitHub, choose the free plan and deploy.
 
 1. Push to GitHub, then in Render choose **New → Blueprint** and point it at the repo (`render.yaml` is included), or create a Docker **Web Service** manually.
 2. Set `ANTHROPIC_API_KEY` in the environment tab.
