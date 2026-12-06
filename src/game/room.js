@@ -562,12 +562,7 @@ class Room {
     if (!this.current || this.current.phase !== 'bidding') throw new GameError('Nothing to skip.');
     this.resolve('skip');
   }
-  hammer(userId) {
-    this.requireHost(userId);
-    const c = this.current;
-    if (!c || c.phase !== 'bidding' || !c.bid) throw new GameError('There is no bid to sell on.');
-    this.resolve('hammer');
-  }
+
   skipSet(userId) {
     this.requireHost(userId);
     const c = this.current;
@@ -607,13 +602,23 @@ class Room {
     const picks = [...wanted]
       .filter((id) => candidates.has(id) && !this.sold[id] && id !== currentId)
       .sort((a, b) => this.catalog.get(b).rating - this.catalog.get(a).rating);
-    if (!picks.length) throw new GameError('No wishlisted players left. Ask everyone to star the players they want.');
-    const dropped = this.queue.map((q) => q.id).filter((id) => !picks.includes(id));
+    // Like the IPL: starred names first. Then a top-up set so nobody is stuck short of an XI even if
+    // the unsold list is all overseas or thin: the best unsold Indians across every role, plus a
+    // couple of overseas, drawn from every player not yet sold.
+    const taken = new Set([...picks, currentId]);
+    const avail = [...this.catalog.values()].filter((p) => !this.sold[p.id] && !taken.has(p.id)).sort((a, b) => b.rating - a.rating);
+    const roles = [(p) => p.role === 'BAT', (p) => p.role === 'AR', (p) => p.role === 'WK', (p) => p.role === 'BOWL' && p.bowlType === 'P', (p) => p.role === 'BOWL' && p.bowlType !== 'P'];
+    const topup = [];
+    for (const test of roles) topup.push(...avail.filter((p) => !p.overseas && test(p)).slice(0, 2));
+    topup.push(...avail.filter((p) => p.overseas).slice(0, 2));
+    if (!picks.length && !topup.length) throw new GameError('Every player has been sold.');
+    const queued = new Set([...picks, ...topup.map((p) => p.id)]);
+    const dropped = this.queue.map((q) => q.id).filter((id) => !queued.has(id));
     for (const id of dropped) if (!this.unsold.includes(id)) this.unsold.push(id);
-    this.queue = picks.map((id) => ({ id, set: 'Accelerated' }));
+    this.queue = [...picks.map((id) => ({ id, set: 'Accelerated' })), ...topup.map((p) => ({ id: p.id, set: 'Top-up mix' }))];
     this.round = 'accelerated';
     for (const t of this.claimedTeams) this.wishlists[t] = [];
-    this.addChat(null, `Accelerated round: ${picks.length} wishlisted players coming up. Everything else is skipped.`);
+    this.addChat(null, `Accelerated round: ${picks.length ? `${picks.length} starred player${picks.length === 1 ? '' : 's'}, then ` : ''}a top-up set of ${topup.length} (the best unsold Indians in every role plus ${Math.min(2, topup.filter((p) => p.overseas).length)} overseas). Everything else is skipped.`);
     if (!this.current || this.current.phase !== 'bidding') {
       if (!this._gapTimer) this.nextPlayer();
       else this.touch();

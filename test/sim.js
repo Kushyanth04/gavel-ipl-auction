@@ -24,6 +24,8 @@ function bot(name) {
   const s = io(URL, { transports: ['websocket'] });
   const b = { name, s, userId: `bot_${name}_${Math.random().toString(36).slice(2, 10)}`, state: null };
   s.on('state', (st) => (b.state = st));
+  b.reacts = [];
+  s.on('react', (r) => b.reacts.push(r));
   b.call = (ev, payload = {}) => new Promise((res) => s.emit(ev, payload, res));
   return b;
 }
@@ -43,6 +45,11 @@ function bot(name) {
   }
   const dup = await c.call('team:pick', { team: 'MI' });
   assert(!dup.ok, 'duplicate team should fail');
+  // room-wide broadcasts reach everyone (reactions, fx)
+  assert((await a.call('react', { emoji: '🔥' })).ok, 'react');
+  await sleep(200);
+  assert(b.reacts.length === 1 && c.reacts.length === 1 && b.reacts[0].emoji === '🔥', 'reaction reached the others');
+  assert((await a.call('react', { emoji: '😂' })).throttled, 'reactions throttled');
   const notHost = await b.call('auction:start');
   assert(!notHost.ok, 'non-host cannot start');
   await a.call('settings:update', { openTimer: 3, bidTimer: 3, warBonus: 1, gap: 1, poolSize: 'quick' });
@@ -120,13 +127,14 @@ function bot(name) {
   assert(acc.ok, 'accelerate ' + acc.error);
   await sleep(500);
   console.log('accelerated queue length', a.state.queueLength, 'round', a.state.round);
+  assert(a.state.sets?.some((x) => x.name === 'Top-up mix') || a.state.queueLength >= 12, 'top-up set queued');
   assert(a.state.round === 'accelerated', 'round accelerated');
 
   // buy a few more so everyone has a squad
   const t1 = Date.now();
   let lastAcc = null;
   let turn = 0;
-  while (Date.now() - t1 < 25000 && a.state.held !== 'exhausted') {
+  while (Date.now() - t1 < 70000 && a.state.held !== 'exhausted') {
     const cur = a.state.current;
     if (cur && cur.phase === 'bidding' && cur.id !== lastAcc) {
       lastAcc = cur.id;

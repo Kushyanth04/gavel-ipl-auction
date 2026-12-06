@@ -34,7 +34,9 @@ function validateLineup(input, squad, settings, strict) {
     const os = xi.filter((id) => byId.get(id).overseas).length;
     if (os > settings.maxOverseasXI) throw new LineupError(`Max ${settings.maxOverseasXI} overseas players in the XI.`);
     if (os >= settings.maxOverseasXI && impact.some((id) => byId.get(id).overseas)) {
-      throw new LineupError(`Your XI already has ${settings.maxOverseasXI} overseas players, so impact subs must be Indian.`);
+      const names = xi.filter((id) => byId.get(id).overseas).map((id) => byId.get(id).name.split(' ').slice(-1)[0]).join(', ');
+      const subs = impact.filter((id) => byId.get(id).overseas).map((id) => byId.get(id).name).join(', ');
+      throw new LineupError(`Your XI already has ${settings.maxOverseasXI} overseas players (${names}), so impact subs must be Indian. Drop ${subs} from the subs or bench one overseas player in the XI.`);
     }
     if (!captain) throw new LineupError('Choose a captain.');
     if (xi.length > 1 && !vc) throw new LineupError('Choose a vice-captain.');

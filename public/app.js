@@ -673,7 +673,7 @@
     } else if (S.status === 'trading') {
       html += `<p class="small muted">Star players you want in the mini auction. If the host picks "released + starred", only those come up.</p>`;
     } else if (S.status === 'auction') {
-      html += `<p class="small muted">★ = you want this player. If the host runs an accelerated round, only starred players come back.</p>`;
+      html += `<p class="small muted">★ = you want this player. An accelerated round brings back starred players first, then a top-up set of unsold Indians in every role.</p>`;
     }
     const up = src.upcoming.filter((u) => ok(u.id));
     if (up.length) html += `<div class="section-title">Up next</div><div class="plist">${up.map((u) => prow(u.id, ` · ${esc(u.set)}`)).join('')}</div>`;
@@ -766,7 +766,6 @@
     return `<div class="hostbar"><span class="lbl">HOST</span>
       ${S.paused ? '<button class="btn sm gold" data-h="resume">▶ Resume</button>' : '<button class="btn sm" data-h="pause">⏸ Pause</button>'}
       <button class="btn sm" data-h="skip" ${bidding ? '' : 'disabled'}>⏭ Skip player</button>
-      <button class="btn sm" data-h="hammer" ${bidding && c.bid ? '' : 'disabled'}>🔨 Sell now</button>
       <button class="btn sm" data-h="skipSet" ${c ? '' : 'disabled'}>Skip set</button>
       <button class="btn sm" data-h="accelerate">⚡ Accelerated round</button>
       <div class="spacer"></div><button class="btn sm red" data-h="end">End auction</button></div>`;
@@ -785,7 +784,8 @@
       } else if (S.held === 'exhausted') {
         html = `<div class="held"><div style="font-size:44px">📋</div><h2>${S.round === 'accelerated' ? 'Accelerated round done' : 'All sets are done'}</h2>
           <p class="muted">${wished} player${wished === 1 ? '' : 's'} starred for an accelerated round. Star more in the Pool tab.</p>
-          ${S.me.isHost ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn gold" data-h="accelerate" ${wished ? '' : 'disabled'}>⚡ Run accelerated round</button><button class="btn red" data-h="end">End auction</button></div>` : '<p class="small muted">Waiting for the host.</p>'}</div>`;
+          <p class="small muted">An accelerated round brings back the starred players, then a top-up set of the best unsold Indians in every role (plus 2 overseas), so short squads can still fill an XI.</p>
+          ${S.me.isHost ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn gold" data-h="accelerate">⚡ Run accelerated round</button><button class="btn red" data-h="end">End auction</button></div>` : '<p class="small muted">Waiting for the host.</p>'}</div>`;
       } else {
         html = `<div class="held"><h2>Getting the next player…</h2></div>`;
       }
@@ -969,7 +969,11 @@
     return [
       { ok: xi.length === need, hard: true, t: `${xi.length}/${need} in the XI${need < 11 ? ' (short squad)' : ''}` },
       { ok: os <= max, hard: true, t: `${os}/${max} overseas in XI` },
-      { ok: !(os >= max && imp.some((p) => p.overseas)), hard: true, t: os >= max ? 'Impact subs must be Indian (XI has max overseas)' : 'Overseas impact sub allowed' },
+      { ok: !(os >= max && imp.some((p) => p.overseas)), hard: true, t: os >= max
+        ? (imp.some((p) => p.overseas)
+          ? `XI has ${max} overseas (${xi.filter((p) => p.overseas).map((p) => p.name.split(' ').slice(-1)[0]).join(', ')}), so ${imp.filter((p) => p.overseas).map((p) => p.name).join(', ')} can't be an impact sub`
+          : `XI has ${max} overseas, so impact subs must be Indian`)
+        : `${max - os} overseas spot${max - os === 1 ? '' : 's'} left, so an overseas impact sub is fine` },
       { ok: !!d.captain && (xi.length < 2 || !!d.vc), hard: true, t: 'Captain and vice-captain picked' },
       { ok: !!keeper || xi.length === 0, hard: true, t: 'Wicketkeeper picked (WK)' },
       keeper && { ok: keeper.role === 'WK', t: keeper.role !== 'WK' ? `${keeper.name} is a part-time keeper` : 'Specialist keeper' },
@@ -1069,7 +1073,7 @@
     let xiHtml = d.xi.map((id, i) => {
       const p = byId.get(id);
       return `<div class="xi-slot ${locked ? '' : 'can-drag'}" data-id="${id}" data-key="x${id}">${locked ? '' : '<button class="drag" data-drag aria-label="Drag to move">⠿</button>'}<span class="n">${i + 1}</span>
-        <div style="min-width:0"><div class="nm" style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="sub small muted">${roleLabel(p)}</div></div>
+        <div style="min-width:0"><div class="nm" style="font-weight:600">${roleIcon(p)} ${esc(p.name)}</div><div class="sub small muted">${roleLabel(p)}${p.overseas ? ' <span class="chip os xs">OS</span>' : ''}</div></div>
         <span class="xi-tools"><button class="${d.captain === id ? 'on' : ''}" data-act="c" data-id="${id}" ${locked ? 'disabled' : ''}>C</button><button class="${d.vc === id ? 'on' : ''}" data-act="vc" data-id="${id}" ${locked ? 'disabled' : ''}>VC</button><button class="${d.wk === id ? 'on' : ''}" data-act="wk" data-id="${id}" ${locked ? 'disabled' : ''}>WK</button>
         ${locked ? '' : `<button data-act="xi" data-id="${id}" aria-label="Remove">✕</button>`}</span></div>`;
     }).join('');
@@ -1078,7 +1082,7 @@
     morph($('#impList'), d.impact.length ? d.impact.map((id, i) => {
       const p = byId.get(id);
       return `<div class="xi-slot ${locked ? '' : 'can-drag'}" data-id="${id}" data-key="i${id}">${locked ? '' : '<button class="drag" data-drag aria-label="Drag to move">⠿</button>'}<span class="n">${i === 0 ? '⭐' : i + 1}</span>
-        <div><div style="font-weight:600">${roleIcon(p)} ${esc(p.name)} ${p.overseas ? '<span class="chip os">OS</span>' : ''}</div><div class="small muted">${roleLabel(p)}</div></div>
+        <div style="min-width:0"><div class="nm" style="font-weight:600">${roleIcon(p)} ${esc(p.name)}</div><div class="small muted">${roleLabel(p)}${p.overseas ? ' <span class="chip os xs">OS</span>' : ''}</div></div>
         <span class="xi-tools">${locked ? '' : `<button data-act="imp" data-id="${id}" aria-label="Remove">✕</button>`}</span></div>`;
     }).join('') : `<p class="small muted drop-empty">${locked ? 'No impact subs.' : 'Drag players here or tap IP.'}</p>`);
 

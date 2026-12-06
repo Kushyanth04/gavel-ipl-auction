@@ -179,8 +179,8 @@ io.on('connection', (socket) => {
     }
     room = r;
     userId = uid;
-    return r.join(uid, name, socket.id, claimTeam);
     socket.join(`room:${r.code}`);
+    return r.join(uid, name, socket.id, claimTeam);
   };
   const cleanId = (id) => {
     const s = String(id || '');
@@ -240,7 +240,6 @@ io.on('connection', (socket) => {
   handle('host:skipSet', () => needRoom().skipSet(userId));
   handle('host:dropSets', ({ sets }) => needRoom().dropSets(userId, sets));
   handle('host:reshuffle', () => needRoom().reshuffle(userId));
-  handle('host:hammer', () => needRoom().hammer(userId));
   handle('host:accelerate', () => needRoom().accelerate(userId));
   handle('host:end', () => needRoom().endAuction(userId));
   handle('host:reopen', () => needRoom().backToAuction(userId));
