@@ -902,7 +902,7 @@ class Room {
     this.touch();
   }
   // Locks every team's lineup (auto-picking for anyone who didn't submit) and returns judge input
-  buildJudgeEntries() {
+  buildJudgeEntries({ lock = true } = {}) {
     const teams = this.claimedTeams.filter((t) => this.squad(t).length > 0);
     if (!teams.length) throw new GameError('Nobody bought anyone!');
     return teams.map((t) => {
@@ -917,7 +917,7 @@ class Room {
           auto = true;
         }
       }
-      this.lineups[t] = { ...lu, submitted: true, auto };
+      if (lock) this.lineups[t] = { ...lu, submitted: true, auto };
       const owner = [...this.members.values()].find((m) => m.team === t);
       return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t) };
     });
@@ -926,8 +926,8 @@ class Room {
   judgePrompt(userId, buildPrompt) {
     this.requireHost(userId);
     if (this.status !== 'building') throw new GameError('Judging starts after team building.');
-    const entries = this.buildJudgeEntries();
-    this.touch();
+    // only builds the prompt: XIs stay editable until a verdict is actually pasted back
+    const entries = this.buildJudgeEntries({ lock: false });
     return buildPrompt(entries, this.settings);
   }
   // Host pastes the chatbot's reply back; parsed exactly like an API answer
@@ -948,7 +948,9 @@ class Room {
   async judge(userId, judgeFn, label = 'ai') {
     this.requireHost(userId);
     if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    const lineupsBefore = JSON.parse(JSON.stringify(this.lineups));
     const entries = this.buildJudgeEntries();
+    this._lineupsBefore = lineupsBefore; // put back if the run is stopped, so nobody's XI stays auto-locked
     const token = (this._judgeToken = (this._judgeToken || 0) + 1);
     const abort = new AbortController();
     this._judgeAbort = abort;
@@ -971,12 +973,14 @@ class Room {
       if (this._judgeToken !== token || this.status !== 'judging') return; // stopped meanwhile
       clearTimeout(this._judgeTimer);
       this.judgeStatus = null;
+      this._lineupsBefore = null;
       this.applyResult(result, judge);
     } catch (e) {
       if (this._judgeToken !== token || this.status !== 'judging') return;
       clearTimeout(this._judgeTimer);
       this.judgeError = String(e.message || e);
       this.judgeStatus = null;
+      this.restoreLineups();
       this.status = 'building';
       this.touch();
     }
@@ -986,9 +990,14 @@ class Room {
     this._judgeAbort?.abort();
     clearTimeout(this._judgeTimer);
     this.judgeStatus = null;
+    this.restoreLineups();
     this.status = 'building';
     this.judgeError = reason || null;
     this.touch();
+  }
+  restoreLineups() {
+    if (this._lineupsBefore) this.lineups = this._lineupsBefore;
+    this._lineupsBefore = null;
   }
   cancelJudge(userId) {
     this.requireHost(userId);
@@ -1104,7 +1113,7 @@ class Room {
         const price = p.capped ? (CAMPAIGN.slabs[capped++] ?? CAMPAIGN.slabs[CAMPAIGN.slabs.length - 1]) : CAMPAIGN.uncappedRetain;
         sold[id] = { team: t, price, ts: Date.now(), retained: true };
         store.savePurchase(this.code, id, t, price);
-        log.push({ type: 'retained', id, team: t, price, ts: Date.now() });
+        log.push({ type: 'kept', id, team: t, price, ts: Date.now() });
       }
     }
     const rtmCards = {};
@@ -1116,7 +1125,7 @@ class Room {
       offers: [], tradeReady: {}, final: false,
     });
     const pool = [...this.catalog.values()].filter((p) => !sold[p.id]);
-    this.queue = buildQueue(pool, { ...this.settings, poolSize: 'full' });
+    this.queue = buildQueue(pool, this.settings);
     this.totalInPool = this.queue.length;
     for (const t of teams) this.wishlists[t] = [];
     const summary = teams.map((t) => `${t} kept ${keep[t].map((id) => this.catalog.get(id).name).join(', ')} (${fmtLakhs(this.retentionCost(keep[t]))}, ${rtmCards[t]} RTM)`).join('. ');

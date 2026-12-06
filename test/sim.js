@@ -33,7 +33,7 @@ function bot(name) {
 (async () => {
   if (!server.listening) await new Promise((r) => server.once('listening', r));
   await sleep(300);
-  const [a, b, c] = [bot('Kush'), bot('Ravi'), bot('Sam')];
+  let [a, b, c] = [bot('Kush'), bot('Ravi'), bot('Sam')];
   const created = await a.call('room:create', { userId: a.userId, name: 'Kush', team: 'CSK' });
   assert(created.ok, 'create ' + created.error);
   const code = created.code;
@@ -154,6 +154,35 @@ function bot(name) {
   assert((await a.call('host:end')).ok, 'end auction');
   await sleep(300);
   assert(a.state.status === 'building', 'building phase');
+
+  // a stopped AI judge must not leave anyone's XI auto-locked
+  {
+    const { rooms } = require('../src/server');
+    const room = rooms.get(a.state.code);
+    const slow = (entries, settings, { signal }) => new Promise((res, rej) => signal.addEventListener('abort', () => rej(new Error('stopped'))));
+    room.judge(room.hostId, slow).catch(() => {});
+    await sleep(150);
+    assert(a.state.status === 'judging' && a.state.judgeStatus, 'judging with status');
+    assert(!(await b.call('host:cancelJudge')).ok, 'only host stops the judge');
+    assert((await a.call('host:cancelJudge')).ok, 'host stops judge');
+    await sleep(150);
+    assert(a.state.status === 'building' && !b.state.myLineup.submitted && b.state.myLineup.xi.length === 0, 'lineups restored after stop');
+  }
+  // seat reclaim: Sam drops, comes back on a "new phone" and taps his team
+  {
+    const team = c.state.me.team;
+    c.s.close();
+    await sleep(200);
+    const c2 = bot('Sam');
+    await sleep(100);
+    const rj = await c2.call('room:join', { code: a.state.code, userId: 'sam_newphone_01', name: 'Samuel', claimTeam: team });
+    assert(rj.ok && rj.team === team, 'reclaimed seat ' + JSON.stringify(rj));
+    const steal = await bot('Mallory').call('room:join', { code: a.state.code, userId: 'mallory_000001', name: 'Mal', claimTeam: 'MI' });
+    assert(!steal.ok, 'cannot take an online player seat');
+    await sleep(150);
+    bots[2] = c2;
+    c = c2;
+  }
 
   // lineups: submit auto lineups, try an illegal one first
   for (const x of bots) {

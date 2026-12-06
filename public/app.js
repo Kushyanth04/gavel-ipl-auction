@@ -709,11 +709,11 @@
         return `<div class="log-row"><span class="chip gold">Trade</span><span class="grow small">${teamBadge(l.from)} gets ${names(l.get)} · ${teamBadge(l.to)} gets ${names(l.give)}${l.cash ? ` · ${fmt(Math.abs(l.cash))} to ${l.cash > 0 ? l.to : l.from}` : ''}</span></div>`;
       }
       const p = P.get(l.id);
-      if (l.type === 'released' || l.type === 'retained') {
-        return `<div class="log-row">${teamBadge(l.team)}<span class="grow muted">${l.type === 'released' ? 'Released' : 'Took back'} ${esc(p.name)}</span><b>${fmt(l.price)}</b></div>`;
+      if (l.type === 'released' || l.type === 'retained' || l.type === 'kept') {
+        return `<div class="log-row">${teamBadge(l.team)}<span class="grow muted">${l.type === 'released' ? 'Released' : l.type === 'kept' ? 'Retained' : 'Took back'} ${esc(p.name)}</span><b>${fmt(l.price)}</b></div>`;
       }
       return l.type === 'sold'
-        ? `<div class="log-row">${teamBadge(l.team)}<span class="grow">${esc(p.name)}</span><b>${fmt(l.price)}</b></div>`
+        ? `<div class="log-row">${teamBadge(l.team)}<span class="grow">${esc(p.name)}${l.rtm ? ' <span class="chip rtm xs">RTM</span>' : ''}</span><b>${fmt(l.price)}</b></div>`
         : `<div class="log-row"><span class="chip">${l.type === 'skipped' ? 'Skipped' : 'Unsold'}</span><span class="grow muted">${esc(p.name)}</span></div>`;
     }).join('');
   }
