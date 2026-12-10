@@ -134,6 +134,8 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 ## Computer owners (bots)
 
+**Small rooms always get one:** if 4 or fewer people own teams and there's no bot when the host starts the auction, one joins automatically to keep prices honest. With 5 to 9 human teams, everyone gets a 15-second vote before the first player ("Add a computer owner?"); majority wins, a tie means no bot, and the host can close the vote early. A full 10-team room skips it, and so does any room where the host already added a bot.
+
 The host can add up to 4 bots in the lobby (🤖 Byte Bumrah, Algo Ashwin, Robo Rohit...). Each gets a free franchise and a secret style (star chaser, Moneyball, balanced or wildcard) that is revealed on the results page. For every player a bot works out a private maximum from the ratings, a random +/-25% swing, how much its squad needs that role and how much purse it has left. It bids up to that limit and drops out as soon as a human goes past it, passes quickly on players it doesn't want, keeps money back to finish its squad, submits its XI automatically, doesn't vote, and only accepts trades that clearly favour it.
 
 ## Extras

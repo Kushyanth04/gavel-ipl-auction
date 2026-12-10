@@ -4,6 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 process.env.PORT = process.env.PORT || '3999';
 process.env.DB_PATH = path.join(os.tmpdir(), `ipl-sim-${Date.now()}.db`);
+process.env.AUTO_BOT = '0'; // fixed 3-team room; the auto-bot has its own test
 const { server } = require('../src/server');
 const { io } = require('socket.io-client');
 const { PLAYERS } = require('../src/data/players');

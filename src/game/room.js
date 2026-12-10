@@ -7,6 +7,8 @@ const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
 const BOT_PACE = Number(process.env.BOT_PACE || 1); // <1 makes bots act faster (tests)
+const AUTO_BOT = process.env.AUTO_BOT !== '0'; // small rooms get a bot, mid-size rooms vote on one
+const BOT_VOTE_MS = Number(process.env.BOT_VOTE_MS || 15000);
 const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
 const HOST_CLAIM_JUDGING_MS = 10 * 60000; // ...but while the host is away fetching the AI verdict, wait much longer
 
@@ -141,6 +143,10 @@ class Room {
   addBot(userId) {
     this.requireHost(userId);
     if (this.status !== 'lobby') throw new GameError('Bots can only join in the lobby.');
+    this.spawnBot();
+    this.touch();
+  }
+  spawnBot(why = null) {
     const existing = [...this.members.values()].filter((m) => m.bot);
     if (existing.length >= bots.MAX_BOTS) throw new GameError(`Max ${bots.MAX_BOTS} bots per room.`);
     const free = TEAM_CODES.filter((t) => ![...this.members.values()].some((m) => m.team === t));
@@ -152,8 +158,8 @@ class Room {
     const m = { userId: `bot_${team.toLowerCase()}_${Date.now().toString(36)}`, name, team, bot: true, personality, isHost: false, sockets: new Set(), joinedAt: Date.now() };
     this.members.set(m.userId, m);
     store.saveMember(this.code, m);
-    this.addChat(null, `${name} joined as ${team}. Its bidding style stays secret until the results.`);
-    this.touch();
+    this.addChat(null, why ? `${name} joined as ${team} ${why}. Its bidding style stays secret until the results.` : `${name} joined as ${team}. Its bidding style stays secret until the results.`);
+    return m;
   }
   removeBot(userId, team) {
     this.requireHost(userId);
@@ -399,10 +405,55 @@ class Room {
     this._previewKey = null;
     this.totalInPool = this.queue.length;
     this.status = 'auction';
+    // Bots: 4 or fewer human teams get one automatically; 5-9 vote on one before the first player
+    const humans = this.humanTeams.length;
+    const hasBot = [...this.members.values()].some((m) => m.bot);
+    const freeTeam = this.claimedTeams.length < TEAM_CODES.length;
+    if (AUTO_BOT && !hasBot && freeTeam && this.stage === 'mega') {
+      if (humans <= 4) {
+        this.spawnBot('to keep prices honest (small room)');
+      } else {
+        this.botVote = { endsAt: Date.now() + BOT_VOTE_MS, votes: {} };
+        this._botVoteTimer = setTimeout(() => this.finishBotVote(), BOT_VOTE_MS);
+        this.addChat(null, 'Quick vote before the first player: add a computer owner? Majority wins.');
+        this.fx(this, { type: 'player' });
+        this.touch();
+        return;
+      }
+    }
+    this.beginBidding();
+  }
+  beginBidding() {
     for (const t of this.claimedTeams) this.wishlists[t] = this.wishlists[t] || [];
     this.missions = missions.assignMissions(this.humanTeams, this.claimedTeams.length);
     this.addChat(null, `Auction started with ${this.queue.length} players. Good luck!${Object.keys(this.missions).length ? ' Everyone has a secret mission 🤫' : ''}`);
     this.nextPlayer();
+  }
+  // ---------- bot vote (5-9 human teams, before the first player) ----------
+  voteBot(userId, yes) {
+    const v = this.botVote;
+    if (!v) throw new GameError('There is no bot vote right now.');
+    const m = this.memberOf(userId);
+    if (!m.team || m.bot) throw new GameError('Only team owners vote.');
+    v.votes[m.team] = !!yes;
+    if (this.humanTeams.every((t) => t in v.votes)) return this.finishBotVote();
+    this.touch();
+  }
+  closeBotVote(userId) {
+    this.requireHost(userId);
+    if (!this.botVote) throw new GameError('There is no bot vote right now.');
+    this.finishBotVote();
+  }
+  finishBotVote() {
+    const v = this.botVote;
+    if (!v) return;
+    clearTimeout(this._botVoteTimer);
+    this.botVote = null;
+    const yes = Object.values(v.votes).filter(Boolean).length;
+    const no = Object.values(v.votes).filter((x) => !x).length;
+    if (yes > no) this.spawnBot(`(the room voted ${yes}-${no} for a bot)`);
+    else this.addChat(null, `No bot this game (${yes} yes, ${no} no).`);
+    this.beginBidding();
   }
 
   nextPlayer() {
@@ -734,6 +785,7 @@ class Room {
     if (this.status !== 'auction') return;
     const wasPaused = this.paused;
     this.paused = false;
+    if (this.botVote) return this.finishBotVote(); // vote interrupted by a server restart
     if (this.held === 'allDone') {
       // "Keep going": everyone is back in the bidding until they tap I'm done again
       this.done = {};
@@ -1082,7 +1134,7 @@ class Room {
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
       quiz: null, judgeStatus: null, _lineupsBefore: null,
-      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {},
+      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null,
     });
     store.clearPurchases(this.code);
     this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
@@ -1369,7 +1421,7 @@ class Room {
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
-      quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
+      botVote: this.botVote || null, quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
       missionsScored: this.missionsScored, missionPts: this.missionPts, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
@@ -1387,7 +1439,7 @@ class Room {
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
-      quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
+      botVote: data.botVote || null, quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
       megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {},
       maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
     });
@@ -1470,6 +1522,13 @@ class Room {
         players: [...this.members.values()].filter((m) => !m.bot && (m.sockets.size > 0 || m.team)).length,
       } : null,
       oracles: this.oracles,
+      botVote: this.botVote ? {
+        endsAt: this.botVote.endsAt,
+        yes: Object.values(this.botVote.votes).filter(Boolean).length,
+        no: Object.values(this.botVote.votes).filter((x) => !x).length,
+        total: this.humanTeams.length,
+        mine: myTeam && myTeam in this.botVote.votes ? this.botVote.votes[myTeam] : null,
+      } : null,
       myMission: myTeam && this.missions[myTeam] && !this.missionsScored ? this.missionFor(myTeam) : null,
       missionPoints: CAMPAIGN.missionPoints,
       clockMarks: this.clockMarks,
@@ -1539,6 +1598,7 @@ class Room {
     clearTimeout(this._saveTimer);
     clearTimeout(this._hostTimer);
     clearTimeout(this._rtmTimer);
+    clearTimeout(this._botVoteTimer);
     this.clearBotTimers();
   }
 }

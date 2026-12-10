@@ -924,6 +924,13 @@
     $('#misOk').onclick = () => { root.innerHTML = ''; };
   }
 
+  function tickBotVote() {
+    const el = $('#bvTime');
+    if (!el || !S?.botVote) return;
+    el.textContent = `${Math.max(0, Math.ceil((S.botVote.endsAt - (Date.now() + clockOffset)) / 1000))}s left`;
+  }
+  setInterval(tickBotVote, 250);
+
   function renderStage() {
     const st = $('#stage');
     const c = S.current;
@@ -931,6 +938,20 @@
     let html = '';
     if (!c) {
       const wished = Object.keys(S.wishCounts || {}).length;
+      const bv = S.botVote;
+      if (bv) {
+        const canVote = S.me.team && S.teams.find((t) => t.code === S.me.team)?.owner && !S.teams.find((t) => t.code === S.me.team)?.owner?.bot;
+        html = `<div class="held bot-vote"><div style="font-size:44px">🤖</div><h2>Add a computer owner?</h2>
+          <p class="muted">It takes a free franchise and bids on its own with a secret style, revealed at the results. Majority wins, a tie means no bot.</p>
+          ${canVote ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn ${bv.mine === true ? 'green' : ''}" data-bv="1">👍 Yes, add a bot</button><button class="btn ${bv.mine === false ? 'red' : ''}" data-bv="0">👎 No bot</button></div>` : ''}
+          <p class="small muted" style="margin-top:12px">${bv.yes} yes · ${bv.no} no · ${bv.total - bv.yes - bv.no} still voting · <span id="bvTime" data-live></span></p>
+          ${S.me.isHost ? '<button class="btn sm" id="bvClose" style="margin-top:6px">Close vote now</button>' : ''}</div>`;
+        morph(st, html);
+        st.querySelectorAll('[data-bv]').forEach((b) => (b.onclick = () => call('botvote', { yes: b.dataset.bv === '1' })));
+        $('#bvClose') && ($('#bvClose').onclick = () => call('host:closeBotVote'));
+        tickBotVote();
+        return;
+      }
       if (S.held === 'allDone') {
         html = `<div class="held"><div style="font-size:44px">🤝</div><h2>Everyone's done</h2><p class="muted">All teams are satisfied. ${S.me.isHost ? 'End the auction to start team building, or resume if someone changes their mind.' : 'Waiting for the host to end the auction.'}</p>
           ${S.me.isHost ? '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn gold" data-h="end">End auction & build XIs</button><button class="btn" data-h="resume">Keep going</button></div>' : ''}</div>`;
