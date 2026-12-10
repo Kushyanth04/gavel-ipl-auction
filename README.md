@@ -131,17 +131,22 @@ The auction runs the full list by default. One marquee set of the biggest names 
 Sets follow the real auction order: two marquee sets, then rounds of capped batters, all-rounders, wicketkeepers, fast bowlers and spinners, each followed by the same five categories for uncapped players. Pool sizes: Quick (90 capped + 30 uncapped), Standard (170 + 80, the default) or the full library.
 
 
-## Campaign: two seasons in one room
+## One game, start to finish
 
-- Every verdict pays campaign points by rank: 10, 7, 5, 4, 3, 2, 1. The results page shows a standings table with a column per verdict.
-- After Season 1 ends (mega auction, plus trades and mini auction if the room voted for them), the host chooses: **Season 2 with retention + RTM**, a **fresh mega auction** (points reset), or **end game**.
-- **Retention:** each owner keeps 2 to 4 of their players. Capped retentions cost ₹18 / 14 / 11 / 8 Cr in pick order, uncapped ₹4 Cr, taken off the Season 2 purse. Anyone who doesn't lock in keeps their 2 most expensive players.
-- **RTM:** each team gets 6 minus its retentions as Right to Match cards. When a player you let go is about to be sold to someone else in the Season 2 mega auction, you get 10 seconds to match the winning bid and take him back.
-- Season 2 runs like Season 1. When it ends, the team with the most points is the campaign champion and the host can start a new campaign or end the game. Two seasons max per campaign.
+1. **Mega auction**, then everyone builds a Playing XI, then the **first verdict**.
+2. The room votes on a **transfer window**: release players for their price back, trade players and cash.
+3. **Mini auction** with released players up first. If someone buys a player you released, you get 10 seconds to match the price with a **Right to Match** card (up to 2 per team, only if you released someone).
+4. **Final verdict.** Every verdict pays 10 / 7 / 5 / 4 / 3 / 2 / 1 points by rank into the **room table**, which carries on if you play another game in the same room.
+
+## Computer owners (bots)
+
+The host can add up to 4 bots in the lobby (🤖 Byte Bumrah, Algo Ashwin, Robo Rohit...). Each gets a free franchise and a secret style (star chaser, Moneyball, balanced or wildcard) that is revealed on the results page. For every player a bot works out a private maximum from the ratings, a random +/-25% swing, how much its squad needs that role and how much purse it has left. It bids up to that limit and drops out as soon as a human goes past it, passes quickly on players it doesn't want, keeps money back to finish its squad, submits its XI automatically, doesn't vote, and only accepts trades that clearly favour it.
 
 ## Extras
 
 - **Never stuck judging:** the judging screen shows live steps (packed, sent to Gemini/Claude with the try number, retrying when busy, reading the verdict), elapsed time and a bar up to the automatic give-up at 2:30. The host can switch to their own Claude / ChatGPT, run the quick built-in judge, or stop at any time.
+- **Game clock and host hand-over:** a clock in the top bar shows how long the game has run, and the results show time per stage. 👥 in the top bar lists everyone; the host can make someone else host, and if the host is offline for 30 seconds anyone can take over.
+- **Everyone's XI:** while people finish their XIs and while the judge works, every submitted XI is shown to the whole room.
 - **Getting your seat back:** the same phone and browser rejoin automatically. On a different phone or browser, open the room link and tap your team under "Already playing in this room?" (or join with the same name). Only seats whose owner is offline can be taken back.
 - **Awards** on every results page: best pick of the auction, most overpaid, biggest bidding war, Moneyball (best score per crore) and best Impact Player call, each with the owner, team, player and a one-line reason.
 - **Emoji reactions:** tap 😀 (bottom right) to send 🔥 😂 💸 😱 👏 🤡. One per person every 2 seconds, repeats stack into a counter, max 6 on screen, and 🙈 hides them.

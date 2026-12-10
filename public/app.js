@@ -299,7 +299,7 @@
       const canClaim = !S.me.isHost && hostAway() >= 30000;
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Players</h3><div class="spacer"></div><button class="btn sm" id="pplInvite">🔗 Invite link</button></div>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
-          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.bot ? ' 🤖' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
+          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
           ${S.me.isHost && !m.isHost && m.online && !m.bot ? `<button class="btn sm" data-mkhost="${esc(m.userId)}">Make host</button>` : ''}</div>`).join('')}</div>
         ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">👑 Take over as host</button>` : ''}
         <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
@@ -527,7 +527,7 @@
         <div class="card pad" style="margin-top:14px"><h2 style="font-size:24px;margin-bottom:10px">Auction rules</h2><div id="settings"></div></div>
       </div>
       <div>
-        <div class="card pad"><h2 style="font-size:24px">In the room</h2><div id="members"></div></div>
+        <div class="card pad"><h2 style="font-size:24px">In the room</h2><div id="members"></div><div id="botArea"></div></div>
         <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div>
       </div></div></div>`);
     if (fresh) {
@@ -556,7 +556,19 @@
     const hist = S.history?.length ? `<div class="small muted" style="margin-top:10px">Game #${S.gameNo} · Past winners: ${S.history.map((h) => `#${h.gameNo} ${h.winner}`).join(', ')}</div>` : '';
     $('#members').innerHTML = hist + S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
       <b class="grow">${esc(m.name)}${m.userId === userId ? ' <span class="muted small">(you)</span>' : ''}</b>
-      ${m.isHost ? '<span class="chip gold">Host</span>' : ''}${m.team ? teamBadge(m.team) : '<span class="chip">Spectator</span>'}</div>`).join('');
+      ${m.isHost ? '<span class="chip gold">Host</span>' : ''}${m.team ? teamBadge(m.team) : '<span class="chip">Spectator</span>'}
+      ${m.bot && S.me.isHost ? `<button class="btn sm ghost" data-rmbot="${m.team}" aria-label="Remove bot">✕</button>` : ''}</div>`).join('');
+    const nBots = S.members.filter((m) => m.bot).length;
+    const freeTeams = S.teams.filter((t) => !t.owner).length;
+    morph($('#botArea'), S.me.isHost ? `<div class="bot-box"><div class="row"><b>Computer owners</b><span class="spacer"></span>
+        <button class="btn sm" id="addBot" ${nBots >= (S.maxBots || 4) || !freeTeams ? 'disabled' : ''}>🤖 Add a bot</button></div>
+        <p class="small muted" style="margin:6px 0 0">Bots bid on their own with a secret style (revealed at the results), drop out when you outbid their limit, and pass fast on players they don't want. Up to ${S.maxBots || 4}.</p></div>`
+      : nBots ? `<p class="small muted" style="margin-top:10px">🤖 ${nBots} bot${nBots === 1 ? '' : 's'} playing. Their bidding styles stay secret until the results.</p>` : '');
+    $('#addBot') && ($('#addBot').onclick = () => call('host:addBot'));
+    $('#members').onclick = (e) => {
+      const b = e.target.closest('[data-rmbot]');
+      if (b) call('host:removeBot', { team: b.dataset.rmbot });
+    };
     renderSettings();
     renderTabs(['sets', 'pool', 'chat']);
   }
@@ -1485,6 +1497,7 @@
         const delta = before != null ? t.score - before : null;
         return `<div class="card rank-card"><div class="pos">#${i + 1}</div>
           <div class="row">${teamBadge(t.team)}<b>${esc(team.owner?.name || '')}</b></div>
+          ${(() => { const bm = S.members.find((m) => m.bot && m.team === t.team); return bm?.style ? `<div class="bot-style">Played as: ${esc(bm.style.label)} (${esc(bm.style.blurb)})</div>` : ''; })()}
           <div class="row" style="align-items:flex-end;margin-top:8px"><div class="score">${t.score}</div><div class="muted" style="margin-bottom:8px">/ 100</div>
           ${delta != null ? `<span class="chip ${delta > 0 ? 'green' : delta < 0 ? 'red' : ''}" style="margin-bottom:10px">mega ${before} → ${delta > 0 ? '+' : ''}${delta}</span>` : ''}</div>
           <div class="sub-bars">${sub('Batting', t.batting)}${sub('Bowling', t.bowling)}${sub('Balance', t.balance)}${t.conditions != null ? sub('Pitches', t.conditions) : ''}${sub('Impact', t.impact)}${sub('Captain', t.captaincy)}</div>

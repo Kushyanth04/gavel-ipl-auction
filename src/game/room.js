@@ -1,9 +1,11 @@
 const { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, nextBid, fmtLakhs } = require('./constants');
 const { computeAwards } = require('./awards');
+const bots = require('./bots');
 const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
 const JUDGE_LIMIT = 150000; // ms before an AI judge run is given up
+const BOT_PACE = Number(process.env.BOT_PACE || 1); // <1 makes bots act faster (tests)
 const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
 
 const MAX_CHAT = 80;
@@ -116,13 +118,112 @@ class Room {
     return this.claimedTeams.filter((t) => !this.done[t] && (this.current.bid?.team === t || !this.canAfford(t, min, p)));
   }
 
+  // ---------- computer owners (bots) ----------
+  get humanTeams() {
+    return this.claimedTeams.filter((t) => !this.botOf(t));
+  }
+  botOf(team) {
+    for (const m of this.members.values()) if (m.bot && m.team === team) return m;
+    return null;
+  }
+  addBot(userId) {
+    this.requireHost(userId);
+    if (this.status !== 'lobby') throw new GameError('Bots can only join in the lobby.');
+    const existing = [...this.members.values()].filter((m) => m.bot);
+    if (existing.length >= bots.MAX_BOTS) throw new GameError(`Max ${bots.MAX_BOTS} bots per room.`);
+    const free = TEAM_CODES.filter((t) => ![...this.members.values()].some((m) => m.team === t));
+    if (!free.length) throw new GameError('No franchises left for a bot.');
+    const usedNames = new Set(existing.map((m) => m.name));
+    const name = `🤖 ${bots.BOT_NAMES.find((n) => !usedNames.has(`🤖 ${n}`)) || `Bot ${existing.length + 1}`}`;
+    const team = free[Math.floor(Math.random() * free.length)];
+    const personality = bots.PERSONALITY_KEYS[Math.floor(Math.random() * bots.PERSONALITY_KEYS.length)];
+    const m = { userId: `bot_${team.toLowerCase()}_${Date.now().toString(36)}`, name, team, bot: true, personality, isHost: false, sockets: new Set(), joinedAt: Date.now() };
+    this.members.set(m.userId, m);
+    store.saveMember(this.code, m);
+    this.addChat(null, `${name} joined as ${team}. Its bidding style stays secret until the results.`);
+    this.touch();
+  }
+  removeBot(userId, team) {
+    this.requireHost(userId);
+    if (this.status !== 'lobby') throw new GameError('Bots can only be removed in the lobby.');
+    const m = this.botOf(team);
+    if (!m) throw new GameError('No bot on that team.');
+    this.members.delete(m.userId);
+    this.addChat(null, `${m.name} left the room.`);
+    this.touch();
+  }
+  clearBotTimers() {
+    for (const t of this._botTimers?.values() || []) clearTimeout(t);
+    this._botTimers = new Map();
+  }
+  // Each bot looks at the current lot after every new player or bid: bid (after a human-like
+  // pause) if the next price is under its private max, otherwise pass quickly.
+  botsThink() {
+    const c = this.current;
+    if (this.status !== 'auction' || this.paused || !c || c.phase !== 'bidding') return;
+    this.clearBotTimers();
+    const player = this.catalog.get(c.id);
+    const min = this.minNextBid();
+    c.botMax = c.botMax || {};
+    for (const m of this.members.values()) {
+      if (!m.bot || !m.team) continue;
+      const t = m.team;
+      if (this.done[t] || c.bid?.team === t || c.passes.includes(t)) continue;
+      const stats = this.teamStats(t);
+      m.wantSize = m.wantSize || bots.botWantSize(m.personality, this.settings);
+      if (stats.count >= m.wantSize || stats.purseLeft < 60) {
+        this.done[t] = true;
+        this.addChat(null, `${m.name} is done buying.`);
+        this.checkEarlyEnd();
+        this.touch();
+        continue;
+      }
+      if (!(t in c.botMax)) {
+        c.botMax[t] = bots.botMaxPrice({ personality: m.personality, player, squadPlayers: this.squadPlayers(t), stats, settings: this.settings, wantSize: m.wantSize });
+      }
+      const wants = c.botMax[t] >= min && !this.canAfford(t, min, player);
+      const token = c.token;
+      const bids = c.bidCount || 0;
+      // against another bot, bid faster and in bigger jumps so bot-vs-bot wars don't drag on;
+      // against a human, normal steps with a human-like pause
+      const vsBot = !!(c.bid && this.botOf(c.bid.team));
+      const delay = BOT_PACE * (wants ? (vsBot ? 450 + Math.random() * 600 : 900 + Math.random() * 1700) : 350 + Math.random() * 700);
+      this._botTimers.set(t, setTimeout(() => {
+        const cur = this.current;
+        if (!cur || cur.token !== token || cur.phase !== 'bidding' || this.paused || (cur.bidCount || 0) !== bids) return;
+        try {
+          if (wants) {
+            const next = this.minNextBid();
+            const jump = vsBot ? Math.round((next * 1.15) / 5) * 5 : next;
+            this.bid(m.userId, Math.max(next, Math.min(cur.botMax[t], jump, next + 1000)));
+          } else this.pass(m.userId);
+        } catch { /* lot moved on */ }
+      }, delay));
+    }
+  }
+  // A trade offer to a bot gets an answer after a short think
+  botAnswerTrade(offer) {
+    const m = this.botOf(offer.to);
+    if (!m) return;
+    setTimeout(() => {
+      const o = this.offers.find((x) => x.id === offer.id);
+      if (!o || o.status !== 'pending' || this.status !== 'trading') return;
+      const accept = bots.botAcceptsTrade({
+        givePlayers: o.get.map((id) => this.catalog.get(id)),
+        getPlayers: o.give.map((id) => this.catalog.get(id)),
+        cashToBot: o.cash || 0,
+      });
+      try { this.respondTrade(m.userId, o.id, accept); } catch { /* offer changed */ }
+    }, 1500 + Math.random() * 1500);
+  }
+
   // ---------- membership ----------
   // A player who comes back on another browser or phone gets their old seat (team, host role)
   // back: by tapping it on the join screen (claimTeam), or automatically when they use the same
   // name. Only seats whose owner is offline can be taken, so nobody steals a connected player's team.
   reclaimSeat(userId, name, claimTeam) {
     const lower = name.toLowerCase();
-    const seat = [...this.members.values()].find((x) => x.team && (claimTeam ? x.team === claimTeam : x.name.toLowerCase() === lower));
+    const seat = [...this.members.values()].find((x) => x.team && !x.bot && (claimTeam ? x.team === claimTeam : x.name.toLowerCase() === lower));
     if (!seat || seat.userId === userId) return null;
     if (seat.sockets.size > 0) {
       if (claimTeam) throw new GameError(`${seat.name} is still connected on another device. Close Gavel there, then try again.`);
@@ -218,6 +319,7 @@ class Room {
   transferHost(toUserId, auto = false, message = null) {
     const to = this.members.get(toUserId);
     if (!to) throw new GameError('That player is not in the room.');
+    if (to.bot) throw new GameError('Bots cannot be the host.');
     const old = this.members.get(this.hostId);
     if (old) old.isHost = false;
     to.isHost = true;
@@ -292,7 +394,8 @@ class Room {
       return;
     }
     const teams = this.claimedTeams;
-    if (teams.length && teams.every((t) => this.done[t])) {
+    const humans = this.humanTeams;
+    if (humans.length && humans.every((t) => this.done[t])) {
       this.current = null;
       this.held = 'allDone';
       this.touch();
@@ -330,6 +433,7 @@ class Room {
     this.fx(this, { type: 'player', id: item.id });
     this.checkEarlyEnd();
     this.touch();
+    this.botsThink();
   }
 
   armTimer() {
@@ -375,6 +479,7 @@ class Room {
     this.fx(this, { type: 'bid', team, amount });
     this.checkEarlyEnd();
     this.touch();
+    this.botsThink();
   }
 
   pass(userId) {
@@ -411,6 +516,7 @@ class Room {
     const c = this.current;
     if (!c || c.phase !== 'bidding') return;
     clearTimeout(this._timer);
+    this.clearBotTimers();
     if (c.bid && reason !== 'skip') {
       if (this.offerRtm(c)) return;
       this.recordSale(c, c.bid.team, c.bid.amount);
@@ -507,7 +613,7 @@ class Room {
       this.done[team] = true;
     }
     const teams = this.claimedTeams;
-    if (teams.every((t) => this.done[t])) this.addChat(null, 'Every team is done. Host can end the auction.');
+    if (this.humanTeams.every((t) => this.done[t])) this.addChat(null, 'Every team is done. Host can end the auction.');
     else if (this.held === 'allDone') this.nextPlayer();
     this.checkEarlyEnd();
     this.touch();
@@ -518,6 +624,7 @@ class Room {
     this.requireHost(userId);
     if (this.status !== 'auction' || this.paused) return;
     this.paused = true;
+    this.clearBotTimers();
     const c = this.current;
     if (c && c.phase === 'bidding') {
       clearTimeout(this._timer);
@@ -555,6 +662,7 @@ class Room {
       delete c.remaining;
       this.armTimer();
       this.checkEarlyEnd();
+      setTimeout(() => this.botsThink(), 0);
     } else if (c && this._gapTimer) {
       // still showing SOLD/UNSOLD; the gap timer will move on
     } else if (this.held !== 'exhausted' || this.queue.length) {
@@ -655,6 +763,7 @@ class Room {
         try { keep = validateLineup(prev, squad, this.settings, true); } catch { keep = null; }
       }
       this.lineups[t] = { ...(keep || { xi: [], impact: [], captain: null, vc: null, wk: null }), submitted: false };
+      if (this.botOf(t) && squad.length) this.lineups[t] = { ...autoLineup(squad, this.settings), submitted: true };
     }
     this.addChat(null, this.stage === 'mini'
       ? 'Mini auction over! Update your XI and Impact Players, then submit for the final verdict.'
@@ -667,8 +776,9 @@ class Room {
   vote(userId, yes) {
     const team = this.teamOf(userId);
     if (this.status !== 'results' || this.stage !== 'mega' || this.final) throw new GameError('No vote is open.');
+    if (this.botOf(team)) throw new GameError('Bots do not vote.');
     this.votes[team] = !!yes;
-    const owners = this.claimedTeams;
+    const owners = this.humanTeams;
     if (owners.every((t) => t in this.votes)) this.closeVote();
     else this.touch();
   }
@@ -682,6 +792,7 @@ class Room {
       this.status = 'trading';
       this.offers = [];
       this.tradeReady = {};
+      for (const t of this.claimedTeams) if (this.botOf(t)) this.tradeReady[t] = true; // bots don't release or trade first
       this.addChat(null, `Trade window is open (${yes} yes, ${no} no). Release players, make trades, then the mini auction starts.`);
       this.fx(this, { type: 'player' });
     } else {
@@ -749,6 +860,7 @@ class Room {
     this.addChat(null, `${from} sent a trade offer to ${to}.`);
     this.fx(this, { type: 'offer', to, from });
     this.touch();
+    this.botAnswerTrade(offer);
   }
   // Checks both squads would still be legal after the trade
   tradeProblem(o) {
@@ -1124,7 +1236,7 @@ class Room {
       const st = this.teamStats(t.code);
       return {
         ...t,
-        owner: owner ? { userId: owner.userId, name: owner.name, online: owner.sockets.size > 0 } : null,
+        owner: owner ? { userId: owner.userId, name: owner.name, online: owner.bot ? true : owner.sockets.size > 0, ...(owner.bot ? { bot: true } : {}) } : null,
         ...st,
         players: this.squad(t.code),
         done: !!this.done[t.code],
@@ -1150,7 +1262,11 @@ class Room {
       settings: this.settings,
       hostId: this.hostId,
       me: me ? { userId, name: me.name, team: myTeam, isHost: userId === this.hostId } : null,
-      members: [...this.members.values()].map((m) => ({ userId: m.userId, name: m.name, team: m.team, online: m.sockets.size > 0, isHost: m.userId === this.hostId })),
+      members: [...this.members.values()].map((m) => ({
+        userId: m.userId, name: m.name, team: m.team, online: m.bot ? true : m.sockets.size > 0, isHost: m.userId === this.hostId,
+        ...(m.bot ? { bot: true, style: this.status === 'results' ? bots.PERSONALITIES[m.personality] : null } : {}),
+      })),
+      maxBots: bots.MAX_BOTS,
       teams,
       current,
       paused: this.paused,
@@ -1238,6 +1354,7 @@ class Room {
     clearTimeout(this._hostTimer);
     clearTimeout(this._rtmTimer);
     clearTimeout(this._judgeTimer);
+    this.clearBotTimers();
   }
 }
 

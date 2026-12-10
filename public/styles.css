@@ -497,3 +497,14 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .xi-card ol { margin: 8px 0 6px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
 .xi-tag { font-size: 10.5px; font-weight: 800; color: var(--amber); }
 @media (max-width: 520px) { .game-clock { font-size: 13px; margin-left: 4px; } }
+
+.bot-box { margin-top: 12px; padding: 12px; border-radius: var(--r-md); border: 1px dashed var(--line-2); }
+.bot-style { font-size: 12.5px; color: var(--amber); }
+/* keep the top bar on one line on phones */
+.topbar .wordmark { white-space: nowrap; }
+#progressTxt { white-space: nowrap; }
+@media (max-width: 520px) {
+  .topbar .wordmark { font-size: 0; }
+  .topbar .wordmark::after { width: 10px; height: 10px; margin: 0; }
+  #progressTxt { font-size: 11.5px; }
+}

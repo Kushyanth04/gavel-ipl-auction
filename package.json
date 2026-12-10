@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node --watch --disable-warning=ExperimentalWarning src/server.js",
-    "test": "node --disable-warning=ExperimentalWarning test/judge.test.js && node --disable-warning=ExperimentalWarning test/sim.js"
+    "test": "node --disable-warning=ExperimentalWarning test/judge.test.js && node --disable-warning=ExperimentalWarning test/sim.js && node --disable-warning=ExperimentalWarning test/bots.test.js"
   },
   "license": "MIT",
   "dependencies": {

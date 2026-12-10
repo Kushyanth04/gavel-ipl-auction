@@ -145,7 +145,7 @@ app.get('/api/rooms/:code', (req, res) => {
   res.json({
     code: room.code, status: room.status, members: room.members.size, taken: room.claimedTeams,
     // seats for "rejoin as" on the join screen (names and teams only)
-    seats: [...room.members.values()].filter((m) => m.team).map((m) => ({ name: m.name, team: m.team, online: m.sockets.size > 0 })),
+    seats: [...room.members.values()].filter((m) => m.team && !m.bot).map((m) => ({ name: m.name, team: m.team, online: m.sockets.size > 0 })),
   });
 });
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
@@ -240,6 +240,8 @@ io.on('connection', (socket) => {
   handle('host:end', () => needRoom().endAuction(userId));
   handle('host:reopen', () => needRoom().backToAuction(userId));
   handle('host:claim', () => needRoom().claimHost(userId));
+  handle('host:addBot', () => needRoom().addBot(userId));
+  handle('host:removeBot', ({ team }) => needRoom().removeBot(userId, String(team)));
   handle('host:transfer', ({ to }) => {
     const r = needRoom();
     r.requireHost(userId);
