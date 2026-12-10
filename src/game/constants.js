@@ -67,15 +67,10 @@ function fmtLakhs(l) {
   return `₹${l} L`;
 }
 
-// Two-season campaign in one room: points per verdict by rank, then retention + RTM before season 2
+// Room table + Right to Match in the mini auction
 const CAMPAIGN = {
-  seasons: 2,
-  points: [10, 7, 5, 4, 3, 2, 1],
-  retainMin: 2,
-  retainMax: 4,
-  slabs: [1800, 1400, 1100, 800], // lakhs, 1st..4th capped retention
-  uncappedRetain: 400,
-  rtmTotal: 6,                    // RTM cards = 6 - players retained
+  points: [10, 7, 5, 4, 3, 2, 1], // per verdict, by rank
+  rtmCards: 2,                    // max RTM cards per team in the mini auction (only if you released someone)
   rtmSecs: 10,
 };
 

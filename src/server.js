@@ -224,10 +224,6 @@ io.on('connection', (socket) => {
     const m = r.members.get(userId);
     io.to(`room:${r.code}`).emit('react', { emoji, userId, name: m?.name || '', team: m?.team || null });
   });
-  handle('host:retention', () => needRoom().startRetention(userId));
-  handle('retain:toggle', ({ playerId }) => needRoom().toggleRetain(userId, playerId));
-  handle('retain:ready', () => needRoom().toggleRetainReady(userId));
-  handle('host:season2', () => needRoom().startSeason2(userId));
   handle('rtm:decide', ({ use }) => needRoom().rtmDecide(userId, use));
   handle('auction:start', () => needRoom().startAuction(userId));
   handle('bid', ({ amount }) => needRoom().bid(userId, amount));

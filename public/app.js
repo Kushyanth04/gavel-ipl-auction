@@ -369,7 +369,6 @@
     if (S.status === 'building') return renderBuilding();
     if (S.status === 'results') return renderResults();
     if (S.status === 'trading') return renderTrading();
-    if (S.status === 'retention') return renderRetention();
   }
 
   // ---------- home ----------
@@ -901,7 +900,7 @@
     const p = P.get(c.id);
     const lead = c.bid ? S.teams.find((t) => t.code === c.bid.team) : null;
     html += `<div class="stage-head"><span class="chip">${esc(c.set)}</span>${S.paused ? '<span class="chip gold">PAUSED</span>' : ''}<div class="spacer"></div>
-      ${me ? `<span>You: <b style="color:var(--text)">${fmt(me.purseLeft)}</b> · ${me.count}/${S.settings.maxSquad} · OS ${me.overseas}/${S.settings.maxOverseas}${S.season > 1 && S.stage === 'mega' ? ` · RTM ${S.rtmCards?.[me.code] ?? 0}` : ''}</span>` : '<span>Spectating</span>'}</div>
+      ${me ? `<span>You: <b style="color:var(--text)">${fmt(me.purseLeft)}</b> · ${me.count}/${S.settings.maxSquad} · OS ${me.overseas}/${S.settings.maxOverseas}${S.stage === 'mini' && S.rtmCards?.[me.code] ? ` · RTM ${S.rtmCards[me.code]}` : ''}</span>` : '<span>Spectating</span>'}</div>
       <div class="player-hero" data-key="p${c.id}"><div>
         <div class="player-name">${esc(p.name)}</div>
         <div class="player-meta"><span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span><span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
@@ -945,7 +944,7 @@
       const mine = S.me.team === r.team;
       html += `<div class="rtm-box">${teamBadge(r.team, ';height:34px;min-width:58px;font-size:18px')}
         <div class="grow"><div class="rtm-title">Right to Match</div>
-        <div class="small">${esc(winner.name)} won the bid at <b>${fmt(r.price)}</b>. ${mine ? `He played for you last season. Match the price and he's yours.` : `${esc(holder.owner?.name || r.team)} can match it with an RTM card.`}</div></div></div>
+        <div class="small">${esc(winner.name)} won the bid at <b>${fmt(r.price)}</b>. ${mine ? `You released him in the trade window. Match the price and he's yours again.` : `${esc(holder.owner?.name || r.team)} can match it with an RTM card.`}</div></div></div>
         ${mine ? `<div class="bid-actions"><button class="btn gold bid-main" id="rtmUse">Use RTM · ${fmt(r.price)}</button>
           <div class="row" style="justify-content:space-between"><span class="small muted">${S.rtmCards?.[r.team] ?? 0} card${(S.rtmCards?.[r.team] ?? 0) === 1 ? '' : 's'} left</span><button class="btn sm" id="rtmSkip">Let him go</button></div></div>`
         : `<p class="small muted" style="margin:10px 22px 0">Waiting for ${esc(holder.owner?.name || r.team)}…</p>`}`;
@@ -1509,15 +1508,15 @@
     renderTabs(['squads', 'log', 'chat']);
   }
 
-  // Campaign points table: one column per verdict, total last
+  // Room points table: one column per verdict, total last. Carries across games in this room.
   function standingsHtml() {
     const log = S.pointsLog || [];
     if (!log.length) return '';
     const rows = (S.standings || []).filter((r) => S.teams.find((t) => t.code === r.team)?.owner || r.points);
-    const over = S.campaignOver;
-    return `<div class="card pad standings"><div class="row"><h2 style="font-size:24px">${over ? 'Final standings' : 'Campaign standings'}</h2><div class="spacer"></div>
-      <span class="chip">Season ${S.season} of ${S.seasons}</span></div>
-      <p class="small muted" style="margin:2px 0 10px">Every verdict pays 10 · 7 · 5 · 4 · 3 · 2 · 1 points by rank. ${over ? 'Campaign complete.' : 'Points carry into the next season.'}</p>
+    const over = S.final;
+    return `<div class="card pad standings"><div class="row"><h2 style="font-size:24px">Room table</h2><div class="spacer"></div>
+      <span class="chip">Game ${S.gameNo}</span></div>
+      <p class="small muted" style="margin:2px 0 10px">Every verdict pays 10 · 7 · 5 · 4 · 3 · 2 · 1 points by rank. The table carries on if you play another game in this room.</p>
       <div class="table-wrap"><table class="pts"><thead><tr><th></th><th>Team</th>${log.map((l) => `<th>${esc(l.label)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
       ${rows.map((r, i) => {
         const team = S.teams.find((t) => t.code === r.team);
@@ -1535,25 +1534,19 @@
       const no = owners.filter((t) => t.voted === false).length;
       const mine = S.me.team ? S.teams.find((t) => t.code === S.me.team)?.voted : undefined;
       html = `<div class="card pad post-card"><div class="row wrap"><div class="grow"><h2 style="font-size:28px">Trade window + mini auction?</h2>
-        <p class="muted small" style="margin:4px 0 0">If more owners vote yes: release players for purse, trade with each other, then run a mini auction and get judged again.</p></div>
+        <p class="muted small" style="margin:4px 0 0">If more owners vote yes: release players for purse, trade with each other, then a mini auction where you can win back players you released with an RTM card, and a final verdict.</p></div>
         ${S.me.team ? `<div class="row"><button class="btn ${mine === true ? 'green' : ''}" data-vote="1">👍 Yes</button><button class="btn ${mine === false ? 'red' : ''}" data-vote="0">👎 No</button></div>` : ''}</div>
         <div class="row wrap" style="margin-top:12px;gap:6px">${owners.map((t) => `<span class="chip ${t.voted === true ? 'green' : t.voted === false ? 'red' : ''}">${t.code} ${t.voted === true ? 'yes' : t.voted === false ? 'no' : '…'}</span>`).join('')}
         <span class="small muted" style="margin-left:6px">${yes} yes · ${no} no · ${owners.length - yes - no} waiting</span>
         ${S.me.isHost ? '<div class="spacer"></div><button class="btn sm" id="closeVote">Close vote now</button>' : ''}</div></div>`;
     } else if (S.ended) {
       html = `<div class="card pad post-card" style="text-align:center"><h2 style="font-size:28px">Game over. GG 🏏</h2><p class="muted small">Start a new room anytime with the button up top.</p></div>`;
-    } else if (S.final && S.campaignOver) {
-      const champ = S.standings?.[0];
-      const ct = champ && S.teams.find((t) => t.code === champ.team);
-      html = `<div class="card pad post-card champion" ${ct ? `style="background:linear-gradient(160deg, ${ct.color}66, var(--panel) 65%)"` : ''}>
-        <div class="row wrap"><div class="grow"><div class="section-title" style="margin:0;color:var(--amber)">Campaign champion · ${S.seasons} seasons</div>
-        <h2 style="font-size:30px;margin:4px 0">🏆 ${ct ? `${esc(ct.owner?.name || ct.code)} · ${esc(ct.name)}` : ''}</h2>
-        <p class="muted small" style="margin:0">${champ ? `${champ.points} points across both seasons.` : ''} ${S.me.isHost ? 'Start a fresh campaign in this room or end the game.' : 'Waiting for the host.'}</p></div>
-        ${S.me.isHost ? '<div class="row"><button class="btn gold" id="restartBtn">🔁 New campaign</button><button class="btn red" id="endGameBtn">End game</button></div>' : ''}</div></div>`;
     } else if (S.final) {
-      html = `<div class="card pad post-card"><div class="row wrap"><div class="grow"><h2 style="font-size:28px">Season ${S.season} is done</h2>
-        <p class="muted small" style="margin:4px 0 0">${S.me.isHost ? `Carry on to Season ${S.season + 1}: everyone keeps 2 to 4 players, the rest go back into a new mega auction, and you get RTM cards to win them back. Points carry over. Or start over fresh.` : `Waiting for the host: Season ${S.season + 1} with retention + RTM, a fresh mega auction, or the end.`}</p></div>
-        ${S.me.isHost ? `<div class="row wrap"><button class="btn gold" id="season2Btn">➡️ Season ${S.season + 1}: retain + RTM</button><button class="btn" id="restartBtn">🔁 Fresh mega auction</button><button class="btn red" id="endGameBtn">End game</button></div>` : ''}</div></div>`;
+      const lead = S.standings?.[0];
+      const lt = lead && S.teams.find((t) => t.code === lead.team);
+      html = `<div class="card pad post-card"><div class="row wrap"><div class="grow"><h2 style="font-size:28px">That's game ${S.gameNo}</h2>
+        <p class="muted small" style="margin:4px 0 0">${lt ? `${esc(lt.owner?.name || lt.code)} (${lt.code}) tops the room table with ${lead.points} points. ` : ''}${S.me.isHost ? 'Play another game in this room (the table carries on) or end it here.' : 'Waiting for the host to start another game or end it.'}</p></div>
+        ${S.me.isHost ? '<div class="row wrap"><button class="btn gold" id="restartBtn">🔁 New game, same room</button><button class="btn red" id="endGameBtn">End game</button></div>' : ''}</div></div>`;
     }
     morph(box, html);
     box.querySelectorAll('[data-vote]').forEach((b) => (b.onclick = () => call('vote', { yes: b.dataset.vote === '1' })));
@@ -1561,80 +1554,17 @@
       if (await confirmBox('Close the vote?', 'Counts the votes so far. Ties mean no trade window.', 'Close vote')) call('host:closeVote');
     });
     $('#restartBtn') && ($('#restartBtn').onclick = async () => {
-      if (await confirmBox('Start fresh?', 'Everyone goes back to the lobby with empty squads and full purses, and campaign points reset to zero. Results stay in the chat history.', 'Start fresh')) call('host:restart');
-    });
-    $('#season2Btn') && ($('#season2Btn').onclick = async () => {
-      if (await confirmBox(`Start Season ${S.season + 1}?`, 'Everyone picks 2 to 4 players to keep. Retention costs ₹18 / 14 / 11 / 8 Cr for capped players (in the order you pick them) and ₹4 Cr for uncapped. Everyone else goes back into the mega auction, and each team gets 6 minus their retentions as RTM cards.', 'Go to retention')) call('host:retention');
+      if (await confirmBox('Start a new game?', 'Everyone goes back to the lobby with empty squads and full purses. The room table keeps its points.', 'New game')) call('host:restart');
     });
     $('#endGameBtn') && ($('#endGameBtn').onclick = async () => {
       if (await confirmBox('End the game?', 'Results stay on screen. Anyone can start a new room after.', 'End game', true)) call('host:endGame');
     });
   }
 
-  // ---------- season 2 retention ----------
-  function retentionPrices(ids) {
-    const R = S.retention;
-    let capped = 0;
-    return ids.map((id) => (P.get(id).capped ? (R.slabs[capped++] ?? R.slabs[R.slabs.length - 1]) : R.uncapped));
-  }
-  function renderRetention() {
-    const R = S.retention;
-    if (!R) return;
-    const fresh = setView('retention', `${topbar('<span id="retHost"></span>')}<div class="page"><div class="builder">
-      <div class="card pad"><h2 style="font-size:26px">Keep your core</h2>
-        <p class="small muted" style="margin:4px 0 10px" id="retRules"></p><div id="retList"></div></div>
-      <div class="col-checks"><div class="card pad"><h2 style="font-size:24px">Your retention</h2><div id="retSummary" style="margin-top:8px"></div></div>
-        <div class="card pad" style="margin-top:14px"><h2 style="font-size:22px;margin-bottom:6px">All teams</h2><div id="retTeams"></div></div>
-        <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>
-      </div></div>`);
-    if (fresh) bindTopbar();
-    $('#retRules').innerHTML = `Pick ${R.min} to ${R.max} players to keep for Season ${S.season + 1}. Capped players cost <b>${R.slabs.map((x) => fmt(x).replace('₹', '')).join(' / ')}</b> in the order you pick them, uncapped cost <b>${fmt(R.uncapped)}</b>. Everyone else goes back into the mega auction, and you get <b>${R.rtmTotal} minus your retentions</b> as RTM cards to win them back.`;
-    const team = S.me.team;
-    const mineR = team ? R.teams[team] : null;
-    const squad = team ? squadOf(team) : [];
-    const kept = mineR?.ids || [];
-    const prices = retentionPrices(kept);
-    const roleOrder = { BAT: 0, WK: 1, AR: 2, BOWL: 3 };
-    $('#retList').innerHTML = !team ? '<p class="muted">You are spectating.</p>' : [...squad].sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || b.price - a.price).map((p) => {
-      const i = kept.indexOf(p.id);
-      return `<div class="prow ${i >= 0 ? 'kept' : ''}" style="grid-template-columns:22px minmax(0,1fr) auto auto">
-        <span>${roleIcon(p)}</span><div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="sub">${roleLabel(p)} · paid ${fmt(p.price)}${p.capped ? '' : ' · uncapped'}</div></div>
-        ${p.overseas ? '<span class="chip os">OS</span>' : '<span></span>'}
-        <button class="btn sm ${i >= 0 ? 'gold' : ''}" data-keep="${p.id}" ${mineR?.ready ? 'disabled' : ''}>${i >= 0 ? `Kept #${i + 1} · ${fmt(prices[i])}` : 'Keep'}</button></div>`;
-    }).join('');
-    if (mineR) {
-      const cost = prices.reduce((a, b) => a + b, 0);
-      const enough = kept.length >= mineR.min;
-      $('#retSummary').innerHTML = `<div class="checks">
-        <div class="check"><span class="i">${enough ? '✅' : '❌'}</span><span>${kept.length} kept (need ${mineR.min}-${R.max})</span></div>
-        <div class="check"><span class="i">💰</span><span>Retention cost <b>${fmt(cost)}</b>, Season ${S.season + 1} purse <b>${fmt(S.settings.purse - cost)}</b></span></div>
-        <div class="check"><span class="i">🃏</span><span><b>${Math.max(0, R.rtmTotal - kept.length)}</b> RTM card${R.rtmTotal - kept.length === 1 ? '' : 's'}</span></div></div>
-        <button class="btn ${mineR.ready ? '' : 'gold'} block" id="retReady" style="margin-top:12px" ${!mineR.ready && !enough ? 'disabled' : ''}>${mineR.ready ? 'Ready ✓ (tap to change)' : 'Lock in retentions'}</button>`;
-      $('#retReady').onclick = () => call('retain:ready');
-    } else $('#retSummary').innerHTML = '<p class="muted small">Spectators just watch this bit.</p>';
-    const owners = S.teams.filter((t) => t.owner);
-    $('#retTeams').innerHTML = owners.map((t) => {
-      const r = R.teams[t.code] || { ids: [], cost: 0 };
-      return `<div class="member" style="align-items:flex-start">${teamBadge(t.code)}<div class="grow"><b>${esc(t.owner.name)}</b>
-        <div class="small muted">${r.ids.length ? r.ids.map((id) => esc(P.get(id).name)).join(', ') : 'Picking…'}${r.ids.length ? ` · ${fmt(r.cost)}` : ''}</div></div>
-        ${r.ready ? '<span class="chip green">Ready</span>' : '<span class="chip">Picking</span>'}</div>`;
-    }).join('');
-    $('#retHost').innerHTML = S.me.isHost ? '<button class="btn sm gold" id="startS2">Start Season 2 auction</button>' : '';
-    $('#startS2') && ($('#startS2').onclick = async () => {
-      const waiting = owners.filter((t) => !R.teams[t.code]?.ready).map((t) => t.code);
-      if (await confirmBox('Start the Season 2 mega auction?', waiting.length ? `${waiting.join(', ')} haven't locked in. They keep their ${R.min} most expensive players if they picked fewer.` : 'Everyone is locked in.', 'Start auction')) call('host:season2');
-    });
-    $('#retList').onclick = (e) => {
-      const b = e.target.closest('[data-keep]');
-      if (b && !b.disabled) call('retain:toggle', { playerId: Number(b.dataset.keep) });
-    };
-    renderTabs(['squads', 'chat']);
-  }
-
   // ---------- trade window ----------
   function renderTrading() {
     const fresh = setView('trading', `${topbar('<span id="tradeHost"></span>')}<div class="page"><div class="builder trading">
-      <div class="card pad"><h2 style="font-size:26px">Your squad</h2><p class="small muted" style="margin:4px 0 10px">Release a player to get his full price back in your purse. Released players go into the mini auction.</p>
+      <div class="card pad"><h2 style="font-size:26px">Your squad</h2><p class="small muted" style="margin:4px 0 10px">Release a player to get his full price back in your purse. Released players open the mini auction, and you get up to ${S.rtmPerTeam || 2} RTM cards to win them back by matching the winning bid.</p>
         <div id="mySquad"></div><div id="myReleased"></div></div>
       <div class="card pad"><h2 style="font-size:26px">Make a trade</h2><p class="small muted" style="margin:4px 0 10px">Salaries move with players. Add cash to sweeten it.</p>
         <div class="row wrap" id="tradeTeams" style="gap:6px;margin-bottom:10px"></div>
@@ -1773,7 +1703,7 @@
     if (d.release) {
       const p = P.get(Number(d.release));
       const price = S.teams.find((x) => x.code === S.me.team).players.find((x) => x.id === p.id)?.price;
-      if (await confirmBox(`Release ${esc(p.name)}?`, `${fmt(price)} goes back into your purse and he enters the mini auction. You can undo until the mini auction starts.`, 'Release', true)) call('trade:release', { playerId: p.id });
+      if (await confirmBox(`Release ${esc(p.name)}?`, `${fmt(price)} goes back into your purse and he enters the mini auction, where you can win him back with an RTM card by matching the winning bid. You can undo until the mini auction starts.`, 'Release', true)) call('trade:release', { playerId: p.id });
       return;
     }
     if (d.unrelease) return call('trade:unrelease', { playerId: Number(d.unrelease) });
@@ -2146,7 +2076,7 @@
     g.fillStyle = '#EEF0E6'; g.font = font(800, 40); g.fillText('Gavel', 64, 92);
     g.fillStyle = '#D7263D'; g.beginPath(); g.arc(64 + g.measureText('Gavel').width + 14, 80, 9, 0, 7); g.fill();
     g.fillStyle = 'rgba(238,240,230,0.75)'; g.font = font(600, 28); g.textAlign = 'right';
-    g.fillText(`${S.season > 1 ? `Season ${S.season} · ` : ''}${r.stage === 'mini' ? 'After trades + mini auction' : 'Mega auction'} · Room ${S.code}`, W - 64, 90);
+    g.fillText(`${r.stage === 'mini' ? 'Final · after trades + mini auction' : 'Mega auction'} · Room ${S.code}`, W - 64, 90);
     g.textAlign = 'left';
     // badge + name
     g.fillStyle = team.color; g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 3;
@@ -2161,7 +2091,7 @@
     g.textAlign = 'right'; g.fillStyle = '#EEF0E6'; g.font = font(900, 96);
     g.fillText(`#${rank}`, W - 64, 395);
     g.font = font(600, 28); g.fillStyle = 'rgba(238,240,230,.75)';
-    g.fillText(`of ${r.teams.length} teams${S.standings?.length && S.pointsLog?.length ? ` · ${S.standings.find((x) => x.team === code)?.points || 0} campaign pts` : ''}`, W - 64, 435);
+    g.fillText(`of ${r.teams.length} teams${S.standings?.length && S.pointsLog?.length ? ` · ${S.standings.find((x) => x.team === code)?.points || 0} table pts` : ''}`, W - 64, 435);
     g.textAlign = 'left';
     // XI
     g.fillStyle = 'rgba(11,35,27,.72)'; g.beginPath(); g.roundRect(48, 470, W - 96, 640, 28); g.fill();

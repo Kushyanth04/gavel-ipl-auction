@@ -242,10 +242,20 @@ function bot(name) {
   await sleep(300);
   assert(a.state.status === 'auction' && a.state.stage === 'mini', 'mini auction running');
   console.log('mini pool', a.state.totalInPool, 'first set', a.state.current?.set);
+  assert(a.state.rtmCards.CSK === 1 && a.state.rtmFrom[relId] === 'CSK', 'CSK gets an RTM card for its released player ' + JSON.stringify(a.state.rtmCards));
   const t3 = Date.now();
-  let lastMini = null;
-  while (Date.now() - t3 < 20000 && a.state.held !== 'exhausted') {
+  let lastMini = null, rtmUsed = false;
+  while (Date.now() - t3 < 30000 && a.state.held !== 'exhausted') {
     const cur = a.state.current;
+    if (cur && cur.phase === 'rtm' && !rtmUsed) {
+      assert(cur.id === relId && cur.rtm.team === 'CSK' && cur.rtm.winner === 'RCB', 'RTM offered to CSK for its released player');
+      assert(!(await c.call('rtm:decide', { use: true })).ok, 'only CSK decides');
+      assert((await a.call('rtm:decide', { use: true })).ok, 'CSK uses RTM');
+      rtmUsed = true;
+      await sleep(150);
+      assert(a.state.current.bid.team === 'CSK' && a.state.rtmCards.CSK === 0, 'won back via RTM');
+      console.log('RTM in mini ok:', P.get(relId).name);
+    }
     if (cur && cur.phase === 'bidding' && cur.id !== lastMini) {
       lastMini = cur.id;
       await c.call('bid', { amount: cur.minBid });
@@ -253,6 +263,7 @@ function bot(name) {
     }
     await sleep(100);
   }
+  assert(rtmUsed, 'RTM happened in the mini auction');
   assert((await a.call('host:end')).ok, 'end mini');
   await sleep(200);
   for (const x of bots) {
@@ -287,78 +298,12 @@ function bot(name) {
   const aw = a.state.result.awards;
   assert(aw.length >= 3 && aw.every((x) => x.title && x.team && x.reason), 'awards ' + JSON.stringify(aw));
   for (const x of aw) console.log(`  ${x.icon} ${x.title}: ${x.owner} (${x.team}) ${x.player} | ${x.reason}`);
-  assert(!(await b.call('host:retention')).ok, 'only host starts retention');
-  assert((await a.call('host:retention')).ok, 'retention');
-  await sleep(150);
-  assert(a.state.status === 'retention', 'retention status');
-  const sq = (t) => a.state.teams.find((q) => q.code === t).players;
-  const cskIds = sq('CSK').map((p) => p.id);
-  await a.call('retain:toggle', { playerId: cskIds[0] });
-  if (cskIds.length >= 2) {
-    assert(!(await a.call('retain:ready')).ok, 'need at least 2 retained');
-    await a.call('retain:toggle', { playerId: cskIds[1] });
-  }
-  assert((await a.call('retain:ready')).ok, 'ready');
-  const miIds = sq('MI').map((p) => p.id);
-  for (const id of miIds.slice(0, 3)) await b.call('retain:toggle', { playerId: id });
-  assert(!(await a.call('retain:toggle', { playerId: miIds[0] })).ok, 'cannot retain other team player');
-  const keepN = { CSK: Math.min(2, cskIds.length), MI: 3, RCB: Math.min(2, sq('RCB').length) };
-  await sleep(100);
-  console.log('retention', JSON.stringify(a.state.retention.teams));
-  const rtmTarget = miIds[miIds.length - 1];
-  assert((await a.call('host:season2')).ok, 'season 2');
-  await sleep(200);
-  assert(a.state.season === 2 && a.state.status === 'auction' && a.state.stage === 'mega', 'season 2 auction');
-  for (const t of ['CSK', 'MI', 'RCB']) {
-    assert(a.state.rtmCards[t] === 6 - keepN[t], 'rtm cards ' + JSON.stringify(a.state.rtmCards));
-    assert(sq(t).length === keepN[t], 'retained squad ' + t);
-  }
-  assert(sq('CSK').every((p) => p.retained), 'retained flag');
-  const cskSpent = sq('CSK').reduce((n, p) => n + p.price, 0);
-  assert(a.state.teams.find((t) => t.code === 'CSK').purseLeft === a.state.settings.purse - cskSpent, 'retention cost off purse');
-  assert(a.state.rtmFrom[rtmTarget] === 'MI', 'released player is RTM eligible for MI');
-  // put the MI player up next, CSK buys him, MI uses RTM
-  const room = rooms.get(a.state.code);
-  if (a.state.current?.id !== rtmTarget) {
-    room.queue = room.queue.filter((q) => q.id !== rtmTarget);
-    room.queue.unshift({ id: rtmTarget, set: 'Test set' });
-    await a.call('host:skip');
-  }
-  const t5 = Date.now();
-  while (!(a.state.current?.id === rtmTarget && a.state.current.phase === 'bidding') && Date.now() - t5 < 8000) await sleep(100);
-  assert(a.state.current?.id === rtmTarget, 'RTM target up');
-  const bidAmt = a.state.current.minBid;
-  const cb = await a.call('bid', { amount: bidAmt });
-  assert(cb.ok, 'csk bids ' + cb.error + ' ' + JSON.stringify(a.state.current));
-  await b.call('pass'); await c.call('pass');
-  const t6 = Date.now();
-  while (a.state.current?.phase !== 'rtm' && Date.now() - t6 < 8000) await sleep(100);
-  assert(a.state.current.phase === 'rtm' && a.state.current.rtm.team === 'MI' && a.state.current.rtm.winner === 'CSK', 'rtm offered');
-  assert(!(await a.call('rtm:decide', { use: true })).ok, 'only MI decides');
-  assert((await b.call('rtm:decide', { use: true })).ok, 'MI uses RTM');
-  await sleep(150);
-  assert(a.state.current.phase === 'sold' && a.state.current.bid.team === 'MI' && a.state.current.bid.amount === bidAmt, 'sold to MI via RTM');
-  assert(a.state.rtmCards.MI === 6 - keepN.MI - 1, 'card used');
-  console.log('RTM ok:', P.get(rtmTarget).name, 'back to MI at', bidAmt);
-  // finish season 2 quickly
-  assert((await a.call('host:end')).ok, 'end s2 auction');
-  await sleep(200);
-  for (const x of bots) assert((await x.call('lineup:save', { lineup: buildXI(x), submit: true })).ok, 's2 lineup');
-  assert((await a.call('host:judge', { mode: 'builtin' })).ok, 's2 judge');
-  const t7 = Date.now();
-  while (a.state.status !== 'results' && Date.now() - t7 < 10000) await sleep(100);
-  for (const x of bots) await x.call('vote', { yes: false });
-  await sleep(200);
-  assert(a.state.final && a.state.campaignOver, 'campaign over after season 2');
-  assert(a.state.pointsLog.length === 3, 'three verdicts');
-  assert(!(await a.call('host:retention')).ok, 'no season 3');
-  console.log('final standings', a.state.standings.map((r) => `${r.team} ${r.points}`).join(', '));
   // restart same room
   assert((await a.call('host:restart')).ok, 'restart');
   await sleep(200);
   assert(a.state.status === 'lobby' && a.state.gameNo === 2 && a.state.teams.every((t) => t.count === 0), 'fresh lobby');
-  assert(a.state.season === 1 && a.state.pointsLog.length === 0 && a.state.standings.every((r) => r.points === 0), 'campaign reset');
-  assert(a.state.history.length === 2, 'history kept');
+  assert(a.state.pointsLog.length === 2 && a.state.standings.reduce((n, r) => n + r.points, 0) === 44, 'room table carries over');
+  assert(a.state.history.length === 1, 'history kept');
 
   // ---------- voice signalling ----------
   const vj = await a.call('voice:join');

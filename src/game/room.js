@@ -52,14 +52,10 @@ class Room {
     this.ended = false;
     this.history = [];        // past games [{ gameNo, winner, ts }]
     this.clockMarks = [];     // [{ status, stage, at }] when each stage of this game began
-    // two-season campaign
-    this.season = 1;
-    this.points = {};         // team -> campaign points
+    // room table: points from every verdict, carried across games in this room
+    this.points = {};         // team -> points
     this.pointsLog = [];      // [{ label, rows: [{ team, rank, pts, score }] }]
-    this.retain = {};         // team -> [playerId] in retention order (season 2 setup)
-    this.retainReady = {};    // team -> true
-    this.rtmCards = {};       // team -> cards left
-    this.rtmFrom = {};        // playerId -> team that can RTM him
+    this.rtmCards = {};       // team -> RTM cards left for the mini auction
     this._rtmTimer = null;
     this._offerSeq = 1;
     this._timer = null;
@@ -442,12 +438,12 @@ class Room {
     this.fx(this, { type: 'sold', id: c.id, team, price });
   }
 
-  // ---------- Right to Match (season 2 mega auction) ----------
+  // ---------- Right to Match (mini auction) ----------
   // When a player released by team T is about to be sold to someone else, T gets a few seconds
   // to match the winning bid with an RTM card. No extra raise round.
   offerRtm(c) {
-    if (this.season < 2 || this.stage !== 'mega') return false;
-    const t = this.rtmFrom[c.id];
+    if (this.stage !== 'mini') return false;
+    const t = this.releasedFrom[c.id]?.team;
     if (!t || t === c.bid.team || !(this.rtmCards[t] > 0) || !this.claimedTeams.includes(t)) return false;
     if (this.canAfford(t, c.bid.amount, this.catalog.get(c.id))) return false;
     c.phase = 'rtm';
@@ -849,6 +845,12 @@ class Room {
       ...queue.filter((q) => !rel.has(q.id)).map((q) => ({ id: q.id, set: `Mini · ${q.set}` })),
     ];
     for (const o of this.offers) if (o.status === 'pending') o.status = 'void';
+    // RTM cards: up to 2 per team, only for teams that released someone
+    this.rtmCards = {};
+    for (const t of this.claimedTeams) {
+      const rel = Object.values(this.releasedFrom).filter((r) => r.team === t).length;
+      this.rtmCards[t] = Math.min(CAMPAIGN.rtmCards, rel);
+    }
     this.totalInPool = this.queue.length;
     this.stage = 'mini';
     this.status = 'auction';
@@ -858,7 +860,8 @@ class Room {
     this.held = null;
     this.paused = false;
     for (const t of this.claimedTeams) this.wishlists[t] = [];
-    this.addChat(null, `Mini auction started with ${this.queue.length} players. Purses carry over from the mega auction and trades.`);
+    const cards = this.claimedTeams.filter((t) => this.rtmCards[t]).map((t) => `${t} ${this.rtmCards[t]}`).join(', ');
+    this.addChat(null, `Mini auction started with ${this.queue.length} players. Purses carry over from the mega auction and trades.${cards ? ` RTM cards for released players: ${cards}.` : ''}`);
     this.nextPlayer();
   }
 
@@ -868,13 +871,12 @@ class Room {
     if (this.status !== 'results' || !this.final) throw new GameError('Finish the current game first.');
     clearTimeout(this._rtmTimer);
     Object.assign(this, {
-      season: 1, points: {}, pointsLog: [], retain: {}, retainReady: {}, rtmCards: {}, rtmFrom: {},
-      clockMarks: [], status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
+      rtmCards: {}, clockMarks: [], status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
     });
     store.clearPurchases(this.code);
-    this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction, points reset. Teams can be changed in the lobby.`);
+    this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
     this.touch();
   }
   endGame(userId) {
@@ -1021,14 +1023,14 @@ class Room {
     this.judgeError = null;
     const ownerOf = (t) => [...this.members.values()].find((m) => m.team === t)?.name;
     const awards = computeAwards({ catalog: this.catalog, sold: this.sold, log: this.log, lineups: this.lineups, result, ownerOf });
-    this.result = { ...result, awards, judge, ts: Date.now(), stage: this.stage, season: this.season, lineups: JSON.parse(JSON.stringify(this.lineups)) };
+    this.result = { ...result, awards, judge, ts: Date.now(), stage: this.stage, gameNo: this.gameNo, lineups: JSON.parse(JSON.stringify(this.lineups)) };
     this.addPoints(this.result);
-    store.saveResult(this.code, this.gameNo, this.season > 1 ? `s${this.season}-${this.stage}` : this.stage, judge, this.result);
+    store.saveResult(this.code, this.gameNo, this.stage, judge, this.result);
     this.status = 'results';
     this.votes = {};
     if (this.stage === 'mega') this.megaResult = this.result;
     else this.final = true;
-    if (this.final) this.history.unshift({ gameNo: this.gameNo, season: this.season, winner: this.result.winner, ts: Date.now() });
+    if (this.final) this.history.unshift({ gameNo: this.gameNo, winner: this.result.winner, ts: Date.now() });
     this.fx(this, { type: 'results' });
     this.touch();
   }
@@ -1042,7 +1044,7 @@ class Room {
       this.points[team] = (this.points[team] || 0) + pts;
       return { team, rank: i + 1, pts, score: result.teams.find((t) => t.team === team)?.score ?? null };
     });
-    this.pointsLog.push({ label: `S${this.season} ${this.stage === 'mini' ? 'mini' : 'mega'}`, season: this.season, stage: this.stage, rows });
+    this.pointsLog.push({ label: `G${this.gameNo} ${this.stage === 'mini' ? 'final' : 'mega'}`, gameNo: this.gameNo, stage: this.stage, rows });
   }
   standings() {
     const teams = new Set([...Object.keys(this.points), ...this.claimedTeams]);
@@ -1051,100 +1053,7 @@ class Room {
     return [...teams].map((team) => ({ team, points: this.points[team] || 0 }))
       .sort((a, b) => b.points - a.points || lastRank(a.team) - lastRank(b.team));
   }
-  get campaignOver() {
-    return this.final && this.season >= CAMPAIGN.seasons;
-  }
 
-  // ---------- season 2: retention + RTM ----------
-  retentionCost(ids) {
-    let capped = 0;
-    return ids.reduce((sum, id) => {
-      const p = this.catalog.get(id);
-      if (!p.capped) return sum + CAMPAIGN.uncappedRetain;
-      return sum + (CAMPAIGN.slabs[capped++] ?? CAMPAIGN.slabs[CAMPAIGN.slabs.length - 1]);
-    }, 0);
-  }
-  retainMin(team) {
-    return Math.min(CAMPAIGN.retainMin, this.squad(team).length);
-  }
-  startRetention(userId) {
-    this.requireHost(userId);
-    if (this.status !== 'results' || !this.final || this.ended) throw new GameError('Finish this season first.');
-    if (this.season >= CAMPAIGN.seasons) throw new GameError(`A campaign is ${CAMPAIGN.seasons} seasons. Start a fresh one instead.`);
-    this.status = 'retention';
-    this.retain = {};
-    this.retainReady = {};
-    this.addChat(null, `Season ${this.season + 1} is coming! Retain ${CAMPAIGN.retainMin}-${CAMPAIGN.retainMax} players each. Everyone you let go goes back into the mega auction, and you get RTM cards to win them back.`);
-    this.touch();
-  }
-  toggleRetain(userId, playerId) {
-    const team = this.teamOf(userId);
-    if (this.status !== 'retention') throw new GameError('Retention is closed.');
-    playerId = Number(playerId);
-    if (this.sold[playerId]?.team !== team) throw new GameError('That player is not in your squad.');
-    const list = (this.retain[team] = this.retain[team] || []);
-    const i = list.indexOf(playerId);
-    if (i >= 0) list.splice(i, 1);
-    else {
-      if (list.length >= CAMPAIGN.retainMax) throw new GameError(`You can keep at most ${CAMPAIGN.retainMax}.`);
-      list.push(playerId);
-    }
-    delete this.retainReady[team];
-    this.touch(false);
-  }
-  toggleRetainReady(userId) {
-    const team = this.teamOf(userId);
-    if (this.status !== 'retention') throw new GameError('Retention is closed.');
-    const n = (this.retain[team] || []).length;
-    if (!this.retainReady[team] && n < this.retainMin(team)) throw new GameError(`Keep at least ${this.retainMin(team)} players.`);
-    if (this.retainReady[team]) delete this.retainReady[team];
-    else this.retainReady[team] = true;
-    this.touch();
-  }
-  startSeason2(userId) {
-    this.requireHost(userId);
-    if (this.status !== 'retention') throw new GameError('Retention is not running.');
-    const teams = this.claimedTeams;
-    const keep = {};
-    for (const t of teams) {
-      const list = [...(this.retain[t] || [])].filter((id) => this.sold[id]?.team === t);
-      // anyone who didn't pick enough keeps their most expensive players
-      const rest = this.squad(t).filter((s) => !list.includes(s.id)).sort((a, b) => b.price - a.price);
-      while (list.length < this.retainMin(t) && rest.length) list.push(rest.shift().id);
-      keep[t] = list.slice(0, CAMPAIGN.retainMax);
-    }
-    const rtmFrom = {};
-    for (const [id, s] of Object.entries(this.sold)) if (teams.includes(s.team) && !keep[s.team].includes(Number(id))) rtmFrom[id] = s.team;
-    const sold = {};
-    store.clearPurchases(this.code);
-    const log = [];
-    for (const t of teams) {
-      let capped = 0;
-      for (const id of keep[t]) {
-        const p = this.catalog.get(id);
-        const price = p.capped ? (CAMPAIGN.slabs[capped++] ?? CAMPAIGN.slabs[CAMPAIGN.slabs.length - 1]) : CAMPAIGN.uncappedRetain;
-        sold[id] = { team: t, price, ts: Date.now(), retained: true };
-        store.savePurchase(this.code, id, t, price);
-        log.push({ type: 'kept', id, team: t, price, ts: Date.now() });
-      }
-    }
-    const rtmCards = {};
-    for (const t of teams) rtmCards[t] = Math.max(0, CAMPAIGN.rtmTotal - keep[t].length);
-    Object.assign(this, {
-      season: this.season + 1, stage: 'mega', status: 'auction', sold, rtmFrom, rtmCards, retain: keep, retainReady: {},
-      current: null, unsold: [], wishlists: {}, done: {}, paused: false, held: null, round: 'main', log,
-      lineups: {}, result: null, megaResult: null, judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {},
-      offers: [], tradeReady: {}, final: false,
-    });
-    const pool = [...this.catalog.values()].filter((p) => !sold[p.id]);
-    this.queue = buildQueue(pool, this.settings);
-    this.totalInPool = this.queue.length;
-    for (const t of teams) this.wishlists[t] = [];
-    const summary = teams.map((t) => `${t} kept ${keep[t].map((id) => this.catalog.get(id).name).join(', ')} (${fmtLakhs(this.retentionCost(keep[t]))}, ${rtmCards[t]} RTM)`).join('. ');
-    this.addChat(null, `Season ${this.season} mega auction! ${summary}.`);
-    this.fx(this, { type: 'player' });
-    this.nextPlayer();
-  }
 
   // ---------- state & persistence ----------
   touch(save = true) {
@@ -1177,8 +1086,7 @@ class Room {
       gameNo: this.gameNo, stage: this.stage, megaResult: this.megaResult, votes: this.votes, cash: this.cash,
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
-      season: this.season, points: this.points, pointsLog: this.pointsLog, retain: this.retain, retainReady: this.retainReady,
-      rtmCards: this.rtmCards, rtmFrom: this.rtmFrom,
+      points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
   }
@@ -1194,8 +1102,7 @@ class Room {
       cash: data.cash || {}, released: data.released || [], releasedFrom: data.releasedFrom || {}, offers: data.offers || [],
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
-      season: data.season || 1, points: data.points || {}, pointsLog: data.pointsLog || [], retain: data.retain || {},
-      retainReady: data.retainReady || {}, rtmCards: data.rtmCards || {}, rtmFrom: data.rtmFrom || {},
+      points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
     });
     for (const m of data.members || []) r.members.set(m.userId, { ...m, sockets: new Set() });
     if (r.status === 'judging') r.status = 'building';
@@ -1277,20 +1184,14 @@ class Room {
       released: this.released,
       offers: this.offers.slice(0, 60),
       voice: this.voiceList ? this.voiceList() : [],
-      season: this.season,
-      seasons: CAMPAIGN.seasons,
-      campaignOver: this.campaignOver,
       standings: this.standings(),
       pointsLog: this.pointsLog,
       rtmCards: this.rtmCards,
-      rtmFrom: this.season > 1 && this.stage === 'mega' && this.status === 'auction' ? this.rtmFrom : {},
-      retention: this.status === 'retention' || this.season > 1 ? {
-        min: CAMPAIGN.retainMin, max: CAMPAIGN.retainMax, slabs: CAMPAIGN.slabs, uncapped: CAMPAIGN.uncappedRetain, rtmTotal: CAMPAIGN.rtmTotal,
-        teams: Object.fromEntries(this.claimedTeams.map((t) => {
-          const ids = this.status === 'retention' ? this.retain[t] || [] : Object.entries(this.sold).filter(([, s]) => s.team === t && s.retained).map(([id]) => Number(id));
-          return [t, { ids, cost: this.retentionCost(ids), ready: !!this.retainReady[t], min: this.retainMin(t) }];
-        })),
-      } : null,
+      rtmPerTeam: CAMPAIGN.rtmCards,
+      // released players their old team can still win back with an RTM card in the mini auction
+      rtmFrom: this.stage === 'mini' && this.status === 'auction'
+        ? Object.fromEntries(Object.entries(this.releasedFrom).filter(([id, r]) => !this.sold[id] && (this.rtmCards[r.team] || 0) > 0).map(([id, r]) => [id, r.team]))
+        : {},
     };
   }
   // Consecutive queue entries grouped into sets: [{ name, ids }]
