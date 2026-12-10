@@ -280,6 +280,7 @@ function bot(name) {
   // ---------- campaign: points, awards, season 2 with retention + RTM ----------
   const { rooms } = require('../src/server');
   assert(a.state.pointsLog.length === 2, 'two verdicts scored');
+  assert(a.state.clockMarks.some((m) => m.status === 'auction' && m.stage === 'mini'), 'clock marks recorded');
   const totalPts = a.state.standings.reduce((n, r) => n + r.points, 0);
   assert(totalPts === 2 * (10 + 7 + 5), 'points 10/7/5 per verdict, got ' + totalPts);
   console.log('standings', a.state.standings.map((r) => `${r.team} ${r.points}`).join(', '));
@@ -369,6 +370,23 @@ function bot(name) {
   assert(sig.from === vj2.self && sig.data.sdp === 'fake', 'signal relayed');
   await sleep(100);
   assert(a.state.voice.length === 2, 'voice list in state');
+  // host hand-over: explicit transfer, then take over when the host is offline
+  {
+    const { rooms } = require('../src/server');
+    const room = rooms.get(a.state.code);
+    assert(!(await b.call('host:claim')).ok, 'cannot take over an online host');
+    assert((await a.call('host:transfer', { to: b.state.me.userId })).ok, 'make host');
+    await sleep(150);
+    assert(b.state.me.isHost && !a.state.me.isHost, 'b is host now');
+    const bId = b.state.me.userId;
+    b.s.close();
+    await sleep(200);
+    assert(!(await a.call('host:claim')).ok, 'too early to take over');
+    room.members.get(bId).offlineSince = Date.now() - 31000;
+    assert((await a.call('host:claim')).ok, 'take over after 30s');
+    await sleep(150);
+    assert(a.state.me.isHost, 'a took over as host');
+  }
   console.log('SIM OK');
   for (const x of bots) x.s.close();
   server.close();

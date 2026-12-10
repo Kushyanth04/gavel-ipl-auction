@@ -4,6 +4,7 @@ const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
 const JUDGE_LIMIT = 150000; // ms before an AI judge run is given up
+const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
 
 const MAX_CHAT = 80;
 const MAX_LOG = 400;
@@ -50,6 +51,7 @@ class Room {
     this.final = false;       // no more rounds; host can restart or end
     this.ended = false;
     this.history = [];        // past games [{ gameNo, winner, ts }]
+    this.clockMarks = [];     // [{ status, stage, at }] when each stage of this game began
     // two-season campaign
     this.season = 1;
     this.points = {};         // team -> campaign points
@@ -195,6 +197,7 @@ class Room {
     const m = this.members.get(userId);
     if (!m) return;
     m.sockets.delete(socketId);
+    if (m.sockets.size === 0) m.offlineSince = Date.now();
     if (userId === this.hostId && m.sockets.size === 0 && !this._hostTimer) {
       // Hand host over if the host stays offline for 2 minutes
       this._hostTimer = setTimeout(() => {
@@ -207,7 +210,16 @@ class Room {
     }
     this.touch(false);
   }
-  transferHost(toUserId, auto = false) {
+  // Anyone in the room can take over once the host has been offline for 30 seconds
+  claimHost(userId) {
+    const me = this.memberOf(userId);
+    if (userId === this.hostId) throw new GameError('You are already the host.');
+    const host = this.members.get(this.hostId);
+    const away = host && host.sockets.size === 0 ? Date.now() - (host.offlineSince || 0) : 0;
+    if (host && (host.sockets.size > 0 || away < HOST_CLAIM_MS)) throw new GameError(`${host.name} is still the host. You can take over if they're offline for ${HOST_CLAIM_MS / 1000}s.`);
+    this.transferHost(me.userId, false, `${me.name} took over as host (${host?.name || 'the host'} went offline).`);
+  }
+  transferHost(toUserId, auto = false, message = null) {
     const to = this.members.get(toUserId);
     if (!to) throw new GameError('That player is not in the room.');
     const old = this.members.get(this.hostId);
@@ -215,7 +227,7 @@ class Room {
     to.isHost = true;
     this.hostId = toUserId;
     for (const m of this.members.values()) store.saveMember(this.code, m);
-    this.addChat(null, `${to.name} is now the host${auto ? ' (previous host went offline)' : ''}.`);
+    this.addChat(null, message || `${to.name} is now the host${auto ? ' (previous host went offline)' : ''}.`);
     this.touch();
   }
   pickTeam(userId, team) {
@@ -857,7 +869,7 @@ class Room {
     clearTimeout(this._rtmTimer);
     Object.assign(this, {
       season: 1, points: {}, pointsLog: [], retain: {}, retainReady: {}, rtmCards: {}, rtmFrom: {},
-      status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
+      clockMarks: [], status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
     });
@@ -1136,6 +1148,12 @@ class Room {
 
   // ---------- state & persistence ----------
   touch(save = true) {
+    // game clock: remember when each stage started (mega auction, XIs, judging, trades, mini...)
+    if (this.status !== this._lastStatus || this.stage !== this._lastStage) {
+      if (this.status !== 'lobby' && this.status !== 'ended') this.clockMarks.push({ status: this.status, stage: this.stage, at: Date.now() });
+      this._lastStatus = this.status;
+      this._lastStage = this.stage;
+    }
     this.emit(this);
     if (save) this.scheduleSave();
   }
@@ -1155,7 +1173,7 @@ class Room {
       status: this.status, settings: this.settings, queue: this.queue, totalInPool: this.totalInPool,
       current: this.current, sold: this.sold, unsold: this.unsold, wishlists: this.wishlists, done: this.done,
       paused: this.paused, held: this.held, round: this.round, log: this.log, chat: this.chat,
-      lineups: this.lineups, result: this.result, createdAt: this.createdAt,
+      lineups: this.lineups, result: this.result, createdAt: this.createdAt, clockMarks: this.clockMarks,
       gameNo: this.gameNo, stage: this.stage, megaResult: this.megaResult, votes: this.votes, cash: this.cash,
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
@@ -1175,7 +1193,7 @@ class Room {
       gameNo: data.gameNo || 1, stage: data.stage || 'mega', megaResult: data.megaResult || null, votes: data.votes || {},
       cash: data.cash || {}, released: data.released || [], releasedFrom: data.releasedFrom || {}, offers: data.offers || [],
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
-      _offerSeq: data.offerSeq || 1,
+      _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       season: data.season || 1, points: data.points || {}, pointsLog: data.pointsLog || [], retain: data.retain || {},
       retainReady: data.retainReady || {}, rtmCards: data.rtmCards || {}, rtmFrom: data.rtmFrom || {},
     });
@@ -1245,6 +1263,11 @@ class Room {
       result: this.status === 'results' ? this.result : null,
       judgeError: this.judgeError,
       judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,
+      clockMarks: this.clockMarks,
+      hostOfflineSince: (() => { const h = this.members.get(this.hostId); return h && h.sockets.size === 0 ? h.offlineSince || null : null; })(),
+      // XIs everyone can see once submitted (while others build, and while the judge works)
+      publicLineups: ['building', 'judging'].includes(this.status) ? Object.fromEntries(Object.entries(this.lineups)
+        .filter(([, l]) => l?.submitted).map(([t, l]) => [t, { xi: l.xi, impact: l.impact, captain: l.captain, vc: l.vc, wk: l.wk, auto: !!l.auto }])) : {},
       gameNo: this.gameNo,
       stage: this.stage,
       final: this.final,

@@ -243,6 +243,7 @@ io.on('connection', (socket) => {
   handle('host:accelerate', () => needRoom().accelerate(userId));
   handle('host:end', () => needRoom().endAuction(userId));
   handle('host:reopen', () => needRoom().backToAuction(userId));
+  handle('host:claim', () => needRoom().claimHost(userId));
   handle('host:transfer', ({ to }) => {
     const r = needRoom();
     r.requireHost(userId);

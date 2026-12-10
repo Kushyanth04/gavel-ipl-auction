@@ -481,3 +481,19 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 /* end-of-season / champion cards: text takes the full width, buttons wrap underneath on phones */
 .post-card > .row.wrap > .grow { flex: 1 1 280px; min-width: 0; }
 .post-card > .row.wrap > .row { flex-wrap: wrap; }
+
+/* game clock + host banner */
+.game-clock { margin-left: 8px; font-family: 'Doto', monospace; font-weight: 800; font-size: 15px; color: var(--amber); letter-spacing: .04em; white-space: nowrap; }
+.game-clock:empty { display: none; }
+#hostBanner { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 46; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 24px);
+  padding: 8px 10px; border-radius: 16px; background: rgba(15,44,34,.97); border: 1px solid rgba(255,182,39,.5); box-shadow: var(--shadow); }
+.member .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.member .dot.on { background: var(--go); }
+.stage-times { text-align: center; margin: 10px 0 0; }
+/* everyone's XI */
+.xi-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.xi-card { padding: 12px; border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--line); min-width: 0; }
+.xi-card .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xi-card ol { margin: 8px 0 6px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
+.xi-tag { font-size: 10.5px; font-weight: 800; color: var(--amber); }
+@media (max-width: 520px) { .game-clock { font-size: 13px; margin-left: 4px; } }

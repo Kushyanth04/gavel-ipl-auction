@@ -236,17 +236,122 @@
   function topbar(right = '') {
     return `<div class="topbar"><div class="wordmark">Gavel</div>
       ${S ? `<button class="code-pill" id="copyCode" title="Copy invite link">${S.code}</button>` : ''}
-      <span id="conn"></span><div class="spacer"></div>${right}
+      <span id="conn"></span><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span><div class="spacer"></div>${right}
+      ${S ? '<button class="btn sm ghost" id="peopleBtn" title="Players and host">👥</button>' : ''}
       <button class="btn sm ghost" id="mute" title="Sound">${ui.muted ? '🔇' : '🔊'}</button></div>`;
   }
   function bindTopbar() {
     $('#copyCode')?.addEventListener('click', share);
+    $('#peopleBtn')?.addEventListener('click', openPeople);
+    tickClock();
     $('#mute')?.addEventListener('click', (e) => {
       ui.muted = !ui.muted;
       localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
       e.currentTarget.textContent = ui.muted ? '🔇' : '🔊';
     });
   }
+  // ---------- game clock ----------
+  const STAGE_NAMES = { 'auction:mega': 'Mega auction', 'building:mega': 'Building XIs', 'judging:mega': 'Judging', 'results:mega': 'Results + vote',
+    'trading:mega': 'Trade window', 'trading:mini': 'Trade window', 'auction:mini': 'Mini auction', 'building:mini': 'Final XIs', 'judging:mini': 'Final judging', 'results:mini': 'Final results' };
+  const fmtDur = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  };
+  const fmtLong = (ms) => {
+    const m = Math.round(ms / 60000);
+    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+  };
+  function gameStart() {
+    return (S?.clockMarks || []).find((x) => x.status === 'auction')?.at || null;
+  }
+  function tickClock() {
+    const el = $('#gameClock');
+    if (!el) return;
+    const start = gameStart();
+    const ended = S && ['results', 'ended'].includes(S.status) && S.final;
+    const now = Date.now() + clockOffset;
+    const last = (S?.clockMarks || []).slice(-1)[0];
+    el.textContent = start ? `⏱ ${fmtDur((ended && last ? last.at : now) - start)}` : '';
+    renderHostBanner();
+  }
+  setInterval(tickClock, 1000);
+  // time spent per stage, for the results page
+  function stageTimes() {
+    const marks = S?.clockMarks || [];
+    const start = gameStart();
+    if (!start) return '';
+    const parts = {};
+    marks.forEach((m, i) => {
+      const end = marks[i + 1]?.at ?? (S.final ? m.at : Date.now() + clockOffset);
+      const name = STAGE_NAMES[`${m.status}:${m.stage}`] || m.status;
+      parts[name] = (parts[name] || 0) + (end - m.at);
+    });
+    const total = (S.final ? marks[marks.length - 1].at : Date.now() + clockOffset) - start;
+    return Object.entries(parts).filter(([, ms]) => ms >= 30000).map(([n, ms]) => `${n} ${fmtLong(ms)}`).join(' · ') + ` · <b>total ${fmtLong(total)}</b>`;
+  }
+
+  // ---------- players + host controls ----------
+  const hostAway = () => (S?.hostOfflineSince ? Date.now() + clockOffset - S.hostOfflineSince : 0);
+  function openPeople() {
+    const root = $('#modal-root');
+    const draw = () => {
+      const canClaim = !S.me.isHost && hostAway() >= 30000;
+      root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Players</h3><div class="spacer"></div><button class="btn sm" id="pplInvite">🔗 Invite link</button></div>
+        <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
+          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.bot ? ' 🤖' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
+          ${S.me.isHost && !m.isHost && m.online && !m.bot ? `<button class="btn sm" data-mkhost="${esc(m.userId)}">Make host</button>` : ''}</div>`).join('')}</div>
+        ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">👑 Take over as host</button>` : ''}
+        <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
+    };
+    draw();
+    root.onclick = async (e) => {
+      if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; return; }
+      if (e.target.closest('#pplInvite')) return share();
+      if (e.target.closest('#pplClaim')) { const r = await call('host:claim'); if (r.ok) { root.innerHTML = ''; root.onclick = null; } return; }
+      const mk = e.target.closest('[data-mkhost]');
+      if (mk) {
+        const m = S.members.find((x) => x.userId === mk.dataset.mkhost);
+        root.innerHTML = ''; root.onclick = null;
+        if (await confirmBox(`Make ${m?.name || 'them'} the host?`, 'They get the host controls (pause, skip, end auction, judge). You become a regular player.', 'Make host')) call('host:transfer', { to: mk.dataset.mkhost });
+      }
+    };
+  }
+  function renderHostBanner() {
+    let el = $('#hostBanner');
+    const host = S?.members?.find((m) => m.isHost);
+    const show = S && S.me && !S.me.isHost && host && hostAway() >= 30000 && !ui.hostBannerHidden;
+    if (!show) { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'hostBanner';
+      document.body.appendChild(el);
+      el.onclick = (e) => {
+        if (e.target.closest('[data-x]')) { ui.hostBannerHidden = true; return el.remove(); }
+        if (e.target.closest('#hbClaim')) call('host:claim');
+      };
+    }
+    const txt = `<span class="small">${esc(host.name)} (host) is offline.</span><button class="btn sm gold" id="hbClaim">👑 Take over as host</button><button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
+    if (el.dataset.t !== txt) { el.innerHTML = txt; el.dataset.t = txt; }
+  }
+
+  // ---------- submitted XIs, visible to everyone while waiting for the verdict ----------
+  function xiWallHtml() {
+    const owners = S.teams.filter((t) => t.owner);
+    const pub = S.publicLineups || {};
+    const done = owners.filter((t) => pub[t.code]).length;
+    return `<div class="row"><h2 style="font-size:24px">Everyone's XI</h2><div class="spacer"></div><span class="chip">${done}/${owners.length} submitted</span></div>
+      <p class="small muted" style="margin:2px 0 12px">Each XI shows up here once it's submitted, so you can roast it while the judge works.</p>
+      <div class="xi-wall">${owners.map((t) => {
+        const l = pub[t.code];
+        const tag = (id) => [id === l.captain && 'C', id === l.vc && 'VC', id === l.wk && 'WK'].filter(Boolean).join(' ');
+        return `<div class="xi-card"><div class="row" style="gap:8px;flex-wrap:nowrap">${teamBadge(t.code)}<b class="nm">${esc(t.owner.name)}</b><span class="spacer"></span>
+          ${l ? `<span class="chip ${l.auto ? '' : 'green'}">${l.auto ? 'Auto-picked' : 'Submitted'}</span>` : '<span class="chip">Building…</span>'}</div>
+          ${l ? `<ol>${l.xi.map((id) => { const p = P.get(id); return `<li><span>${esc(p.name)}</span>${p.overseas ? ' <span class="chip os xs">OS</span>' : ''}${tag(id) ? ` <span class="xi-tag">${tag(id)}</span>` : ''}</li>`; }).join('')}</ol>
+          ${l.impact?.length ? `<div class="small muted">Impact: ${l.impact.map((id) => esc(P.get(id).name)).join(', ')}</div>` : ''}` : ''}</div>`;
+      }).join('')}</div>`;
+  }
+
   async function share() {
     const url = `${location.origin}/room/${S.code}`;
     if (navigator.share && matchMedia('(max-width: 820px)').matches) {
@@ -1005,11 +1110,12 @@
       <div class="col-checks"><div class="card pad"><h2 style="font-size:24px">Checklist</h2><div class="checks" id="checks" style="margin:10px 0 14px"></div><div id="submitArea"></div></div>
         <div class="card pad" style="margin-top:14px"><h2 style="font-size:22px;margin-bottom:6px">Teams</h2><div id="subStatus"></div><div id="judgePanel" style="margin-top:14px"></div><div id="judgeErr"></div></div>
         <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>
-      </div></div>`);
+      </div><div class="card pad" style="margin-top:14px" id="xiWall"></div></div>`);
     if (fresh) {
       bindTopbar();
       $('.builder').addEventListener('pointerdown', onDragStart);
     }
+    morph($('#xiWall'), xiWallHtml());
     const team = S.me.team;
     const mine = S.teams.find((t) => t.code === team);
     $('#hostJudge').innerHTML = S.me.isHost ? `<button class="btn sm" id="reopenBtn">Reopen auction</button>` : '';
@@ -1248,7 +1354,9 @@
   // give-up point, and host escape hatches so the room can't get stuck here.
   function renderJudging() {
     const fresh = setView('judging', `${topbar()}<div class="page"><div class="card pad judging-card" id="judgeCard"></div>
+      <div class="card pad" style="margin-top:14px" id="xiWall"></div>
       <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>`);
+    morph($('#xiWall'), xiWallHtml());
     if (fresh) bindTopbar();
     const js = S.judgeStatus || { phase: 'starting', kind: 'ai' };
     const who = js.kind === 'builtin' ? 'the built-in scorer' : META.aiJudge?.startsWith('gemini') ? 'Gemini' : META.aiJudge?.startsWith('claude') ? 'Claude' : 'the judge';
@@ -1367,6 +1475,7 @@
         ${mega && mega.winner !== r.winner ? `<p class="small" style="color:var(--gold2)">New champion! ${esc(mega.winner)} won the mega auction round.</p>` : ''}
         ${r.headline ? `<p style="font-size:18px;font-weight:600">${esc(r.headline)}</p>` : ''}<p>${esc(r.summary)}</p>
         <p class="small muted" style="margin-top:14px">${r.judge && /^(claude|gemini):/.test(r.judge) ? `Judged by ${r.judge.startsWith('gemini') ? 'Gemini' : 'Claude'} (${esc(r.judge.split(':')[1] || '')})` : r.judge === 'manual' ? "Judged by the host's AI app" : 'Judged by the built-in scorer'}</p>
+        ${gameStart() ? `<p class="small muted stage-times">⏱ ${stageTimes()}</p>` : ''}
       </div>
       ${S.me.team && r.teams.some((t) => t.team === S.me.team) ? `<div class="row" style="justify-content:center;margin:12px 0 0"><button class="btn" id="shareCard">📤 Share my team card</button></div>` : ''}
       ${standingsHtml()}
