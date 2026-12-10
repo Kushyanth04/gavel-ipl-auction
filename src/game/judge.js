@@ -1,9 +1,8 @@
-// Holistic team judge: Claude via the Anthropic API when ANTHROPIC_API_KEY is set,
-// otherwise (or if the call fails) a rule-based scorer so the game always finishes.
-const { fmtLakhs } = require('./constants');
-
-const API_URL = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+// Team judge. The AI verdict comes from the host's own ChatGPT / Claude app (copy the prompt,
+// paste the answer back), which can browse for current form. The built-in scorer is the instant
+// backup that never fails.
+const { fmtLakhs, FIXED_RULES } = require('./constants');
+const { fairPrice } = require('./awards');
 
 const ROLE_NAMES = { BAT: 'Batter', WK: 'Wicketkeeper-batter', AR: 'All-rounder', BOWL: 'Bowler' };
 const BOWL_NAMES = { P: 'pace', S: 'spin' };
@@ -22,9 +21,10 @@ function teamBlock(e) {
   const xi = e.lineup.xi.map((id) => byId.get(id));
   const impact = e.lineup.impact.map((id) => byId.get(id));
   const bench = e.squad.filter((p) => !e.lineup.xi.includes(p.id) && !e.lineup.impact.includes(p.id));
+  const short = e.squad.length < FIXED_RULES.minSquad ? ` (below the ${FIXED_RULES.minSquad}-player target)` : '';
   return [
     `### ${e.team.code} (${e.team.name}) - owner: ${e.owner || 'unknown'}${e.autoPicked ? ' [XI auto-picked, owner did not submit]' : ''}`,
-    `Spent ${fmtLakhs(e.stats.spent)}, purse left ${fmtLakhs(e.stats.purseLeft)}, squad of ${e.squad.length} (${e.stats.overseas} overseas)`,
+    `Spent ${fmtLakhs(e.stats.spent)}, purse left ${fmtLakhs(e.stats.purseLeft)}, squad of ${e.squad.length}${short} (${e.stats.overseas} overseas)`,
     'Playing XI in batting order:',
     ...xi.map((p, i) => `${i + 1}. ${describePlayer(p, e.lineup)}`),
     `Impact player substitutes (first = preferred): ${impact.length ? impact.map((p) => describePlayer(p, e.lineup)).join('; ') : 'none'}`,
@@ -32,56 +32,94 @@ function teamBlock(e) {
   ].join('\n');
 }
 
-function buildPrompt(entries, settings) {
-  return `You are the head judge of a fantasy IPL auction played by a group of friends. Each friend bought a squad in a live auction (purse ${fmtLakhs(settings.purse)}, max ${settings.maxOverseasXI} overseas in an XI) and picked a Playing XI plus Impact Player substitutes.
+function buildPrompt(entries, code = 'GAV-0000') {
+  const R = FIXED_RULES;
+  return `You are the head judge of a fantasy IPL auction played by a group of friends. Each friend bought a squad in a live auction and picked a Playing XI plus Impact Player substitutes.
 
-Judge which team would most likely win an IPL season. Use your real knowledge of these cricketers' T20 ability, roles and recent form. Weigh:
+Game rules: ${fmtLakhs(R.purse)} purse, squads of ${R.minSquad} to ${R.maxSquad} players, max ${R.maxOverseas} overseas in a squad and ${R.maxOverseasXI} in a Playing XI. If the XI already has ${R.maxOverseasXI} overseas players, the Impact Player must be Indian.
+
+Judge which team would most likely win an IPL season.
+
+FIRST, CHECK FORM (if you can browse):
+- Look up each player's latest IPL and T20 form (last 1-2 seasons).
+- Uncapped players often have no IPL or international record. For them, check the Syed Mushtaq Ali Trophy, Vijay Hazare Trophy, Ranji Trophy and state T20 leagues (TNPL, Maharaja Trophy, MPL, UP T20, DPL), plus SA20 or ILT20 if they played there.
+- If you can't find anything on a player, don't punish or reward the team for him. Treat him as an average squad player and use his auction price as a hint of how highly he's rated.
+
+WEIGH:
 - Batting: powerplay intent, middle-overs control, finishing, depth, left/right mix.
-- Bowling: powerplay, middle overs and death options, pace/spin balance, at least five or six genuine overs-bowlers.
-- Balance and structure: the player marked WK keeps wicket (is he a real keeper?), sensible batting order, roles not duplicated, overseas slots used on match-winners.
-- Conditions: an IPL season is played across very different venues. Rate how well this XI travels: flat decks with short boundaries (Chinnaswamy, Wankhede, Hyderabad), slow and turning pitches (Chepauk, Ekana, Kotla late in the season), pace and bounce (Mullanpur, Dharamsala, Guwahati), big grounds (Eden at night, Ahmedabad, Jaipur), and heavy dew in night games. A side that only works on one kind of pitch should score lower here than an XI with answers everywhere.
-- Impact Player: does the preferred substitute cover a real gap (extra bowler or batter) and is it legal under the overseas cap?
-- Captaincy and leadership choice.
-- Minor: bench depth for injuries, value for money.
-Penalise clear structural problems (no real keeper, fewer than five bowlers, too few players). Be fair, specific and a little playful; friends will read this together.
+- Bowling: powerplay, middle overs and death options, pace/spin balance, at least five or six genuine bowlers.
+- Balance: is the WK a real keeper, sensible batting order, roles not duplicated, overseas slots used on match-winners.
+- Conditions: flat decks with short boundaries (Chinnaswamy, Wankhede, Hyderabad), slow turners (Chepauk, Ekana), pace and bounce (Mullanpur, Dharamsala, Guwahati), big grounds (Eden at night, Ahmedabad, Jaipur), and heavy dew at night. A side that only works on one kind of pitch scores lower.
+- Impact Player: does the first sub cover a real gap, and is it legal under the overseas rule?
+- Captaincy choice.
+- Minor: bench depth for injuries (squads under ${R.minSquad} lose points here), value for money.
+Penalise clear structural problems (no real keeper, fewer than five bowlers, too few players).
+
+SCORING SCALE (stick to it):
+- 85+ = title favourite
+- 75-84 = strong playoff side
+- 65-74 = average, mid-table
+- 50-64 = weak, likely bottom half
+- below 50 = broken XI
+Don't bunch teams together. If one team is clearly better, its score should be clearly higher. Teams that are genuinely close can be within a point or two. Judge only what's written here, not who the owner is.
 
 TEAMS:
+
 ${entries.map(teamBlock).join('\n\n')}
 
-Reply with ONLY a JSON object, no prose, in exactly this shape:
+REPLY FORMAT:
+After any research, end your reply with ONE JSON object in exactly this shape. Put nothing after it. The game reads it automatically, so keep the "code" value exactly as written.
 {
+  "code": "${code}",
   "winner": "<team code>",
   "headline": "<one punchy sentence announcing the winner>",
   "summary": "<2-4 sentences on how the title race was decided>",
   "teams": [
     {
       "team": "<team code>",
-      "score": <0-100 overall>,
-      "batting": <0-10>, "bowling": <0-10>, "balance": <0-10>, "conditions": <0-10>, "impact": <0-10>, "captaincy": <0-10>,
-      "venueNote": "<one sentence: where this XI thrives and where it struggles>",
+      "score": <0-100 on the scale above>,
+      "batting": <0-10>, "bowling": <0-10>, "balance": <0-10>,
+      "conditions": <0-10>, "impact": <0-10>, "captaincy": <0-10>,
+      "venueNote": "<where this XI thrives and where it struggles>",
       "strengths": ["<short>", "<short>"],
       "weaknesses": ["<short>", "<short>"],
       "keyPlayer": "<player name>",
-      "verdict": "<2-3 sentences>"
+      "bestBuy": "<player and why, one line>",
+      "worstBuy": "<player and why, one line>",
+      "verdict": "<2-3 sentences, fair, specific and a little playful; friends will read this together>"
     }
   ],
-  "ranking": ["<team code best to worst>"]
+  "ranking": ["<team codes, best to worst>"]
 }`;
 }
 
+// Finds the verdict JSON in a chatbot reply, even with research notes, code fences or
+// citations around it
 function extractJson(text) {
-  const cleaned = text.replace(/```(?:json)?/g, '');
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('Judge did not return JSON');
-  return JSON.parse(cleaned.slice(start, end + 1));
+  const cleaned = String(text || '').replace(/```(?:json)?/gi, '').replace(/[“”]/g, '"');
+  const starts = [];
+  for (let i = 0; i < cleaned.length; i++) if (cleaned[i] === '{' && /^\{\s*"/.test(cleaned.slice(i, i + 40))) starts.push(i);
+  const ends = [];
+  for (let i = cleaned.length - 1; i >= 0; i--) if (cleaned[i] === '}') ends.push(i);
+  let tries = 0;
+  for (const s of starts) {
+    for (const e of ends) {
+      if (e <= s || ++tries > 4000) break;
+      try {
+        const obj = JSON.parse(cleaned.slice(s, e + 1));
+        if (obj && Array.isArray(obj.teams)) return obj;
+      } catch { /* keep looking */ }
+    }
+  }
+  throw new Error('No verdict JSON found');
 }
 
 function normalise(result, entries) {
   const codes = entries.map((e) => e.team.code);
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || 0)));
   const teams = (result.teams || [])
-    .filter((t) => codes.includes(t.team))
+    .map((t) => ({ ...t, team: String(t.team || '').toUpperCase().trim() }))
+    .filter((t, i, all) => codes.includes(t.team) && all.findIndex((x) => x.team === t.team) === i)
     .map((t) => ({
       team: t.team,
       score: clamp(t.score, 0, 100),
@@ -95,6 +133,8 @@ function normalise(result, entries) {
       strengths: (t.strengths || []).slice(0, 4).map(String),
       weaknesses: (t.weaknesses || []).slice(0, 4).map(String),
       keyPlayer: String(t.keyPlayer || ''),
+      bestBuy: String(t.bestBuy || ''),
+      worstBuy: String(t.worstBuy || ''),
       verdict: String(t.verdict || ''),
     }));
   for (const c of codes) if (!teams.find((t) => t.team === c)) teams.push({ ...heuristicTeam(entries.find((e) => e.team.code === c)), note: 'scored offline' });
@@ -108,40 +148,6 @@ function normalise(result, entries) {
     ranking,
     awards: (result.awards || []).slice(0, 5).map((a) => ({ title: String(a.title || ''), detail: String(a.detail || '') })),
   };
-}
-
-// Aborts on our own timeout or when the host stops the judge
-function linkedAbort(outer, ms) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  const stop = () => controller.abort();
-  outer?.addEventListener('abort', stop);
-  return { signal: controller.signal, done: () => { clearTimeout(timer); outer?.removeEventListener('abort', stop); } };
-}
-
-async function claudeJudge(entries, settings, opts = {}) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  const { signal, done } = linkedAbort(opts.signal, 90000);
-  opts.onProgress?.({ phase: 'sending', attempt: 1, of: 1, model: MODEL, msg: `Sent every XI to Claude (${MODEL}). Waiting for the verdict…` });
-  try {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 4000,
-        messages: [{ role: 'user', content: buildPrompt(entries, settings) }],
-      }),
-    });
-    if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const data = await res.json();
-    const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-    opts.onProgress?.({ phase: 'reading', msg: 'Verdict received. Reading it…' });
-    return normalise(extractJson(text), entries);
-  } finally {
-    done();
-  }
 }
 
 // ---------- offline scorer ----------
@@ -222,6 +228,9 @@ function heuristicTeam(e) {
   if (conditions >= 8) strengths.push('Suits every kind of pitch');
   if (conditions < 5.5) weaknesses.push(`Struggles on ${venues.worst} pitches`);
   const star = [...xi].sort((a, b) => b.rating - a.rating)[0];
+  const buys = e.squad.filter((p) => p.price > 0).map((p) => ({ p, gain: fairPrice(p.rating) - p.price }));
+  const best = [...buys].sort((a, b) => b.gain - a.gain)[0];
+  const worst = [...buys].sort((a, b) => a.gain - b.gain)[0];
   if (batting >= 8.3) strengths.push('Elite batting firepower');
   if (bowling >= 8.3) strengths.push('Elite bowling unit');
   if (batting < 7.3) weaknesses.push('Batting looks thin');
@@ -239,6 +248,8 @@ function heuristicTeam(e) {
     strengths: strengths.slice(0, 3),
     weaknesses: weaknesses.slice(0, 3),
     keyPlayer: star?.name || '',
+    bestBuy: best && best.gain > 0 ? `${best.p.name} for ${fmtLakhs(best.p.price)}: plays above his price` : '',
+    worstBuy: worst && worst.gain < 0 ? `${worst.p.name} for ${fmtLakhs(worst.p.price)}: a lot of money for what he adds` : '',
     verdict: `Batting ${batting.toFixed(1)}/10, bowling ${bowling.toFixed(1)}/10 with ${bowlingOptions} bowling options.`,
   };
 }
@@ -252,7 +263,7 @@ function heuristicJudge(entries) {
   return {
     winner: w.team,
     headline: `${w.team} take the title on paper with ${w.score} points.`,
-    summary: 'Scored by the built-in judge from player ratings for batting, bowling, balance, fit across IPL pitch types, Impact Player and captaincy. For a full written verdict, the host can use "Judge with my Claude / ChatGPT".',
+    summary: 'Scored by the built-in judge from player ratings for batting, bowling, balance, fit across IPL pitch types, Impact Player and captaincy. For a full written verdict with current form, use the ChatGPT / Claude judge next time.',
     teams,
     ranking: teams.map((t) => t.team),
     awards: [
@@ -262,111 +273,29 @@ function heuristicJudge(entries) {
   };
 }
 
-// ---------- Gemini (Google AI Studio free tier works) ----------
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
-// Lighter model to try when the main one is busy (free tier often returns 503 "overloaded")
-const GEMINI_FALLBACK = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-class BusyError extends Error {}
-
-async function geminiCall(model, prompt, outerSignal) {
-  const { signal, done } = linkedAbort(outerSignal, 75000);
+// The host pastes the chatbot's whole answer back. The verdict code ties it to this judging
+// round, so an old verdict or one from another game can't be pasted by mistake.
+class ReplyError extends Error {}
+function parseReply(text, entries, code) {
+  let obj;
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const res = await fetch(url, {
-      method: 'POST',
-      signal,
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
-      }),
-    });
-    if (!res.ok) {
-      const body = (await res.text()).slice(0, 300);
-      const err = new (res.status === 503 || res.status === 429 || res.status >= 500 ? BusyError : Error)(`Gemini ${model} ${res.status}: ${body}`);
-      throw err;
-    }
-    const data = await res.json();
-    const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-    if (!text) throw new Error(`Gemini returned no text (${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || 'unknown'})`);
-    return text;
-  } finally {
-    done();
+    obj = extractJson(text);
+  } catch {
+    throw new ReplyError("Couldn't find the verdict in that answer. Copy the AI's whole answer (it ends with a block that starts with { and ends with }) and paste it again, without editing.");
   }
-}
-
-// Busy/overloaded errors are on Google's side, so wait and retry, then try the lighter model.
-// Kept to 4 calls max because failed calls can still count against free-tier limits.
-async function geminiJudge(entries, settings, opts = {}) {
-  const prompt = buildPrompt(entries, settings);
-  const plan = [[GEMINI_MODEL, 0], [GEMINI_MODEL, 3000], [GEMINI_FALLBACK, 2000], [GEMINI_FALLBACK, 6000]];
-  const say = (p) => opts.onProgress?.(p);
-  let last;
-  for (const [i, [model, wait]] of plan.entries()) {
-    if (opts.signal?.aborted) throw new Error('stopped');
-    if (wait) {
-      say({ phase: 'retrying', attempt: i + 1, of: plan.length, model, msg: `${last instanceof BusyError ? 'Gemini is busy' : 'That reply was unreadable'}. Trying again in ${Math.round(wait / 1000)}s${model !== plan[0][0] ? ' with a lighter model' : ''}…` });
-      await sleep(wait);
-      if (opts.signal?.aborted) throw new Error('stopped');
-    }
-    say({ phase: 'sending', attempt: i + 1, of: plan.length, model, msg: `Sent every XI to Gemini (${model}). Waiting for the verdict…` });
-    try {
-      const text = await geminiCall(model, prompt, opts.signal);
-      say({ phase: 'reading', msg: 'Verdict received. Reading it…' });
-      const result = normalise(extractJson(text), entries);
-      result.model = model;
-      return result;
-    } catch (e) {
-      last = e;
-      if (opts.signal?.aborted) throw e;
-      console.error('Gemini attempt failed:', e.message.slice(0, 160));
-      if (!(e instanceof BusyError) && !/JSON/.test(e.message)) break; // bad key etc: retrying won't help
-    }
+  const got = String(obj.code || '').trim().toUpperCase();
+  if (code && got !== code) {
+    throw new ReplyError(got
+      ? `That verdict has code ${got}, but this round's code is ${code}. It's from an older prompt. Copy the prompt again and paste the new answer.`
+      : `The answer is missing this round's verdict code (${code}). Ask the AI to "add the code field exactly as in the prompt", then paste its whole answer again.`);
   }
-  throw last;
-}
-
-// Real Anthropic keys start with "sk-"; anything else (blank, "none") means no Claude judge
-function hasApiKey() {
-  return /^sk-/.test(process.env.ANTHROPIC_API_KEY || '');
-}
-function hasGeminiKey() {
-  return (process.env.GEMINI_API_KEY || '').trim().length > 20;
-}
-// Which automatic judge runs: Claude if its key is set, else Gemini, else none
-function aiJudgeName() {
-  if (hasApiKey()) return `claude:${MODEL}`;
-  if (hasGeminiKey()) return `gemini:${GEMINI_MODEL}`;
-  return null;
-}
-
-// For the copy/paste flow: the host's own Claude or ChatGPT app writes the reply
-function parseReply(text, entries) {
-  return normalise(extractJson(text), entries);
-}
-
-async function judgeTeams(entries, settings, opts = {}) {
-  const name = aiJudgeName();
-  if (!name) return builtinJudge(entries);
-  try {
-    const result = name.startsWith('claude') ? await claudeJudge(entries, settings, opts) : await geminiJudge(entries, settings, opts);
-    // report the Gemini model that actually answered (main or the lighter fallback)
-    return { result, judge: result.model ? `gemini:${result.model}` : name };
-  } catch (e) {
-    console.error('AI judge failed:', e.message);
-    // Go back to team building so the host can retry, paste a verdict, or use the built-in judge
-    const busy = /\b(503|429)\b|overloaded|high demand|UNAVAILABLE/i.test(e.message);
-    const who = name.startsWith('claude') ? 'Claude' : 'Gemini';
-    throw new Error(busy
-      ? `${who} is busy right now (this happens on free tiers, it's Google's servers, not your usage). Try again in a minute, or use "Judge with my Claude / ChatGPT" or the quick built-in judge.`
-      : `${who} judge failed: ${e.message.slice(0, 160)}`);
-  }
+  const known = (obj.teams || []).filter((t) => entries.some((e) => e.team.code === String(t.team || '').toUpperCase().trim()));
+  if (!known.length) throw new ReplyError("That answer doesn't score any of the teams in this game. Copy the prompt again and paste the new answer.");
+  return normalise(obj, entries);
 }
 
 async function builtinJudge(entries) {
   return { result: heuristicJudge(entries), judge: 'offline' };
 }
 
-module.exports = { judgeTeams, builtinJudge, buildPrompt, heuristicJudge, parseReply, hasApiKey, aiJudgeName };
+module.exports = { builtinJudge, buildPrompt, heuristicJudge, parseReply, extractJson, ReplyError };

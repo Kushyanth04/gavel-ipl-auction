@@ -12,11 +12,17 @@ const TEAMS = [
 ];
 const TEAM_CODES = TEAMS.map((t) => t.code);
 
-const DEFAULT_SETTINGS = {
+// Real IPL rules. Fixed for every room so the judge prompt and the game always agree.
+const FIXED_RULES = {
   purse: 12000,          // lakhs (120 Cr)
   maxSquad: 25,
-  minSquad: 18,          // advisory, shown in UI and given to the judge
+  minSquad: 18,          // a target, not a block: short squads lose bench depth with the judge
   maxOverseas: 8,
+  maxOverseasXI: 4,
+};
+
+const DEFAULT_SETTINGS = {
+  ...FIXED_RULES,
   openTimer: 5,          // seconds a player stays up if nobody bids
   bidTimer: 6,           // seconds after a bid when only one team is bidding
   warBonus: 2,           // extra seconds per additional team in a bidding war (max 3 extra teams)
@@ -24,19 +30,14 @@ const DEFAULT_SETTINGS = {
   poolSize: 'full',      // quick | standard | full
   uncappedSets: true,    // uncapped sets come after all capped ones; off leaves them out
   shuffleSets: true,
-  maxOverseasXI: 4,
 };
 
+// What the host can still change: the pace of the auction
 const SETTING_LIMITS = {
-  purse: [2000, 20000],
-  maxSquad: [11, 30],
-  minSquad: [11, 25],
-  maxOverseas: [0, 11],
   openTimer: [3, 30],
   bidTimer: [3, 30],
   warBonus: [0, 10],
   gap: [1, 10],
-  maxOverseasXI: [0, 11],
 };
 
 // How many capped / uncapped players each pool size uses (full = everyone)
@@ -59,6 +60,13 @@ function nextBid(current, basePrice) {
   return current + increment(current);
 }
 
+// Points for one verdict: 10 for the top score, minus 1 per 3 points behind, never below 1.
+// Rounded to the nearest half point.
+function gapPoints(score, top) {
+  const raw = CAMPAIGN.topPoints - (top - score) / CAMPAIGN.gapPerPoint;
+  return Math.max(CAMPAIGN.minPoints, Math.round(raw * 2) / 2);
+}
+
 function fmtLakhs(l) {
   if (l >= 100) {
     const cr = l / 100;
@@ -69,9 +77,13 @@ function fmtLakhs(l) {
 
 // Room table + Right to Match in the mini auction
 const CAMPAIGN = {
-  points: [10, 7, 5, 4, 3, 2, 1], // per verdict, by rank
+  // per verdict: the top team gets 10, everyone else loses 1 per 3 judge points behind (min 1)
+  topPoints: 10,
+  gapPerPoint: 3,
+  minPoints: 1,
+  missionPoints: 2,               // completed secret mission
   rtmCards: 2,                    // max RTM cards per team in the mini auction (only if you released someone)
   rtmSecs: 10,
 };
 
-module.exports = { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, increment, nextBid, fmtLakhs };
+module.exports = { TEAMS, TEAM_CODES, FIXED_RULES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, increment, nextBid, fmtLakhs, gapPoints };

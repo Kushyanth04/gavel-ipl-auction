@@ -1,6 +1,6 @@
 # Gavel: IPL auction with friends
 
-A live, multiplayer IPL-style auction for your group. Everyone joins a room, claims a franchise, and bids in real time. When the squads are set, each owner builds a Playing XI with Impact Player subs, and an AI judge (Claude) scores every team and declares the winner.
+A live, multiplayer IPL-style auction for your group. Everyone joins a room, claims a franchise, and bids in real time. When the squads are set, each owner builds a Playing XI with Impact Player subs, and an AI judge (your own ChatGPT or Claude) scores every team and declares the winner.
 
 ## What's in it
 
@@ -8,7 +8,7 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - Create a room, share the 6-letter code or link, up to 10 franchise owners (plus spectators).
 - IPL-style sets: 2 marquee sets, then rounds of batters, all-rounders, keepers, fast bowlers and spinners from strongest to weakest.
 - Official-style increments: +₹5 L under ₹1 Cr, +₹10 L to ₹2 Cr, +₹20 L to ₹3 Cr, +₹25 L above.
-- Purse, squad size and overseas caps enforced. You also can't overspend and be left unable to field 11.
+- Real IPL rules, fixed for every room: ₹120 Cr purse, squads of 18 to 25, max 8 overseas in a squad and 4 in the XI. 18 is a target, not a block: short squads show in orange and lose bench-depth marks with the judge. You also can't overspend and be left unable to field 11.
 
 **New features**
 - **No-bid timer:** a player with no bids goes unsold after 5 s (configurable).
@@ -19,11 +19,9 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **"I'm done" button:** owners mark themselves satisfied (they auto-pass). When everyone is done the host is prompted to end the auction. The host can end it at any time.
 - **Team builder:** pick your XI and drag the ⠿ handle to set the batting order, tap C, VC and WK for captain, vice-captain and wicketkeeper, and add up to 5 Impact Player subs (first one is preferred). Player ratings stay hidden here so picks and trades come from your own cricket knowledge. Overseas rules are checked (max 4 in the XI; if the XI already has 4, impact subs must be Indian). A checklist flags a missing keeper, too few bowlers, no spin or pace option, etc. Auto-pick is there if you're lazy.
 - **Judging across venues:** every judge also rates how each XI travels across IPL pitch types (flat Chinnaswamy/Wankhede, turning Chepauk/Ekana, pace-and-bounce Mullanpur/Dharamsala, big grounds, dew) and shows a Pitches score plus a one-line venue note on the results.
-- **Judging, three ways:**
-  - **Your own Claude or ChatGPT app (free with your subscription):** the host taps "Judge with my Claude / ChatGPT", copies the prompt, pastes it into a new chat, then pastes the reply back. Everyone sees the full verdict.
-  - **Built-in scorer:** instant and free, rates teams from player ratings.
-  - **Automatic Gemini judge (free tier):** create a key at aistudio.google.com and set `GEMINI_API_KEY` on the server. Free-tier usage has rate limits and Google may use it to improve its products.
-  - **Automatic Claude judge:** set `ANTHROPIC_API_KEY` (billed per use on the Anthropic API, separate from Claude subscriptions). Takes priority over Gemini if both are set.
+- **Judging:** the host taps **Start judging**, which locks every XI. They copy the prompt into ChatGPT or Claude (web search on if they have it), wait for the full answer and paste it back exactly as it is. The prompt asks the AI to check each player's latest form, including SMAT, Vijay Hazare, Ranji and state T20 leagues for uncapped players, to treat anyone it can't find as an average squad player, and to score on a fixed scale without bunching teams together. A verdict code in the prompt stops an old or wrong answer being pasted, and everyone can read the raw answer after the reveal. The **built-in scorer** (player ratings only) is the instant backup. While the host is away in ChatGPT, nobody can take over as host.
+- **Guessing game while you wait:** 3 random questions from a bank of 10 (who wins, who finishes last, best bowling attack...). Picks stay hidden until the reveal, which shows who picked what. The best guesser wins the 🔮 Oracle badge (ties share it); badges add up in the room table but give no points.
+- **The reveal:** teams are revealed one at a time from last place to first, each with its score, verdict, best buy and worst buy. Skip any time.
 - Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused).
 
 **After the mega auction**
@@ -44,9 +42,9 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 
 1. Host opens the site, enters a name, picks a franchise and taps **Create room**.
 2. Tap the room code at the top to copy the invite link and drop it in your group chat.
-3. Friends open the link, enter a name, and claim a team in the lobby. The host sets the rules (purse, timers, pool size).
+3. Friends open the link, enter a name, and claim a team in the lobby. The host sets the pace (timers, pool size); the IPL rules are fixed.
 4. Host taps **Start auction**. Bid with the big button (or press B on a laptop), jump bids with +50 L / +1 Cr / +2 Cr, or tap Pass.
-5. When everyone is happy, the host taps **End auction**. Everyone builds their XI and submits; the host taps **Judge the teams**.
+5. When everyone is happy, the host taps **End auction**. Everyone builds their XI and submits; the host taps **Start judging**, gets the verdict from ChatGPT or Claude, and everyone else plays the guessing game.
 6. Vote on the trade window, trade, run the mini auction, get the final verdict, then start another game in the same room.
 
 ## Run it locally
@@ -55,8 +53,7 @@ Needs Node 22.13 or newer (uses the built-in `node:sqlite`, so there are no nati
 
 ```bash
 npm install
-cp .env.example .env        # optional, add ANTHROPIC_API_KEY for the AI judge
-ANTHROPIC_API_KEY=sk-ant-... npm start
+npm start
 # open http://localhost:3000
 ```
 
@@ -70,8 +67,7 @@ It's a single Node process with WebSockets and one SQLite file, so any host that
 1. Push this folder to a GitHub repo.
 2. In Railway: **New Project → Deploy from GitHub repo**. It picks up the `Dockerfile`.
 3. Add a **Volume** to the service mounted at `/data` (the Dockerfile already sets `DB_PATH=/data/auction.db`).
-4. Add the variable `ANTHROPIC_API_KEY` (optional `ANTHROPIC_MODEL`).
-5. **Settings → Networking → Generate Domain**, then share `https://<your-app>.up.railway.app`.
+4. **Settings → Networking → Generate Domain**, then share `https://<your-app>.up.railway.app`.
 
 ### Option B: Render free tier (zero cost, no history)
 
@@ -80,13 +76,13 @@ It's a single Node process with WebSockets and one SQLite file, so any host that
 Tap the button, sign in to Render with GitHub, choose the free plan and deploy.
 
 1. Push to GitHub, then in Render choose **New → Blueprint** and point it at the repo (`render.yaml` is included), or create a Docker **Web Service** manually.
-2. Set `ANTHROPIC_API_KEY` in the environment tab.
+2. Optional: set `METERED_TURN_URL` for voice across networks (see below).
 3. Caveats: the free service sleeps after 15 idle minutes and takes about a minute to wake, and the SQLite file is wiped on every restart or sleep. A live game keeps it awake, so this is fine for a game night; you just lose old rooms.
 
 ### Any VPS / Docker host
 ```bash
 docker build -t gavel .
-docker run -d -p 3000:3000 -v gavel-data:/data -e ANTHROPIC_API_KEY=sk-ant-... gavel
+docker run -d -p 3000:3000 -v gavel-data:/data gavel
 ```
 Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are passed).
 
@@ -96,10 +92,6 @@ Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are 
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
 | `DB_PATH` | `./data/auction.db` | SQLite file location |
-| `GEMINI_API_KEY` | (none) | Optional. Free automatic judge via Google AI Studio |
-| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model id (copy one from AI Studio if needed) |
-| `ANTHROPIC_API_KEY` | (none) | Optional. Paid automatic Claude judge; used instead of Gemini when set |
-| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model used for judging |
 | `METERED_TURN_URL` | (none) | Metered Open Relay credentials URL, makes voice work across networks |
 | `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN` | (none) | Cloudflare TURN key, alternative to Metered |
 | `ICE_SERVERS` | Cloudflare + Google STUN | JSON array of WebRTC ICE servers (advanced) |
@@ -116,7 +108,7 @@ The server fetches short-lived relay credentials and hands them to the browser w
 
 Voice is a full mesh, which is fine for a friend group (up to 12 people).
 
-In-room settings (host, in the lobby): purse, max/min squad, overseas caps, no-bid timer, post-bid timer, extra seconds per rival bidder, break between players, pool size (quick 90 / standard 150 / full) and shuffling inside sets.
+In-room settings (host, in the lobby): no-bid timer, post-bid timer, extra seconds per rival bidder, break between players, pool size (quick 120, best for up to 5 teams / standard 250 / full), shuffling and uncapped sets. Purse, squad size and overseas limits are the fixed IPL rules.
 
 ## Database
 
@@ -135,8 +127,10 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 1. **Mega auction**, then everyone builds a Playing XI, then the **first verdict**.
 2. The room votes on a **transfer window**: release players for their price back, trade players and cash.
-3. **Mini auction** with released players up first. If someone buys a player you released, you get 10 seconds to match the price with a **Right to Match** card (up to 2 per team, only if you released someone).
-4. **Final verdict.** Every verdict pays 10 / 7 / 5 / 4 / 3 / 2 / 1 points by rank into the **room table**, which carries on if you play another game in the same room.
+3. **Mini auction** with released players up first. If someone buys a player you released, you can use a **Right to Match** card (up to 2 per team, only if you released someone).
+4. **Final verdict.** Each verdict pays into the **room table**: the top team gets 10, everyone else loses 1 point for every 3 judge points behind (never below 1). So 1 point behind the winner is 9.5, not a drop to 7, and a blowout shows. The table carries on if you play another game in the same room.
+
+**RTM final raise (IPL style):** if someone buys a player you released, you get 10 seconds to use an RTM card. If you do, the winning bidder gets one final raise. Raise, and you must match the new price or let him go (you keep the card). No raise, and he's yours at the original price.
 
 ## Computer owners (bots)
 
@@ -144,7 +138,6 @@ The host can add up to 4 bots in the lobby (🤖 Byte Bumrah, Algo Ashwin, Robo 
 
 ## Extras
 
-- **Never stuck judging:** the judging screen shows live steps (packed, sent to Gemini/Claude with the try number, retrying when busy, reading the verdict), elapsed time and a bar up to the automatic give-up at 2:30. The host can switch to their own Claude / ChatGPT, run the quick built-in judge, or stop at any time.
 - **Game clock and host hand-over:** a clock in the top bar shows how long the game has run, and the results show time per stage. 👥 in the top bar lists everyone; the host can make someone else host, and if the host is offline for 30 seconds anyone can take over.
 - **Everyone's XI:** while people finish their XIs and while the judge works, every submitted XI is shown to the whole room.
 - **Getting your seat back:** the same phone and browser rejoin automatically. On a different phone or browser, open the room link and tap your team under "Already playing in this room?" (or join with the same name). Only seats whose owner is offline can be taken back.
@@ -160,14 +153,16 @@ src/db.js              SQLite schema and persistence (node:sqlite)
 src/game/room.js       Auction state machine: timers, bids, passes, host controls, lineups
 src/game/sets.js       Builds the auction order (marquee + role sets)
 src/game/lineup.js     XI / impact validation and auto-pick
-src/game/judge.js      Claude judge + offline fallback scorer
+src/game/judge.js      Copy/paste judge prompt + reply parser, built-in scorer
+src/game/quiz.js       Guessing game questions and scoring
 src/data/players.js    Player pool
 public/                Vanilla JS client (no build step)
 test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
-test/judge.test.js     Judge parsing / fallback test with a mocked API
+test/judge.test.js     Prompt, reply parser, gap points, guessing game
+test/bots.test.js      1 human + 3 bots, full quick auction
 ```
 
-`npm test` runs both tests.
+`npm test` runs all three.
 
 ---
 

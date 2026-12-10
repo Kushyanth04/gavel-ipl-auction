@@ -9,7 +9,7 @@ const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
 const REACTIONS = ['🔥', '😂', '💸', '😱', '👏', '🤡'];
 const { LineupError } = require('./game/lineup');
-const { judgeTeams, builtinJudge, buildPrompt, parseReply, aiJudgeName } = require('./game/judge');
+const { buildPrompt, parseReply, heuristicJudge } = require('./game/judge');
 
 const PORT = Number(process.env.PORT) || 3000;
 // ---------- WebRTC ICE servers for voice chat ----------
@@ -129,10 +129,10 @@ console.log(`Restored ${rooms.size} room(s)`);
 
 // ---------- HTTP ----------
 app.use(express.json());
-app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, aiJudge: aiJudgeName() }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, aiJudge: aiJudgeName(), iceServers: staticIceServers(), voiceRelay: hasRelayConfig() });
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig() });
 });
 app.get('/api/ice', async (_req, res) => {
   const list = await iceServers();
@@ -225,6 +225,7 @@ io.on('connection', (socket) => {
     io.to(`room:${r.code}`).emit('react', { emoji, userId, name: m?.name || '', team: m?.team || null });
   });
   handle('rtm:decide', ({ use }) => needRoom().rtmDecide(userId, use));
+  handle('rtm:raise', ({ amount }) => needRoom().rtmRaise(userId, amount == null ? null : amount));
   handle('auction:start', () => needRoom().startAuction(userId));
   handle('bid', ({ amount }) => needRoom().bid(userId, amount));
   handle('pass', () => needRoom().pass(userId));
@@ -249,13 +250,11 @@ io.on('connection', (socket) => {
   });
   handle('lineup:save', ({ lineup, submit }) => needRoom().saveLineup(userId, lineup, submit));
   handle('lineup:unsubmit', () => needRoom().unsubmit(userId));
+  handle('host:startJudging', () => needRoom().startJudging(userId));
   handle('host:judgePrompt', () => ({ prompt: needRoom().judgePrompt(userId, buildPrompt) }));
   handle('host:judgeManual', ({ text }) => needRoom().judgeManual(userId, text, parseReply));
-  handle('host:judge', ({ mode }) => {
-    const r = needRoom();
-    if (mode === 'builtin' && r.status === 'judging') { r.requireHost(userId); r.stopJudging(null); } // "stop and use the quick judge"
-    r.judge(userId, mode === 'builtin' ? builtinJudge : judgeTeams, mode === 'builtin' ? 'builtin' : 'ai').catch((e) => console.error('judge', e));
-  });
+  handle('host:judgeBuiltin', () => needRoom().judgeBuiltin(userId, heuristicJudge));
+  handle('guess', ({ qid, team }) => needRoom().guess(userId, String(qid), team == null ? null : String(team)));
   handle('host:cancelJudge', () => needRoom().cancelJudge(userId));
 
   // post-mega flow
@@ -316,7 +315,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 server.listen(PORT, () => {
-  console.log(`IPL Auction running on http://localhost:${PORT} (AI judge: ${aiJudgeName() || 'built-in scorer + copy/paste'})`);
+  console.log(`IPL Auction running on http://localhost:${PORT}`);
 });
 
 module.exports = { app, server, rooms };

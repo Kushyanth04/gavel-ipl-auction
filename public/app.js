@@ -14,6 +14,9 @@
     }
     return `₹${l} L`;
   };
+  // same increments as the server (lakhs)
+  const nextBidFrom = (cur) => cur + (cur < 100 ? 5 : cur < 200 ? 10 : cur < 300 ? 20 : 25);
+  const pts = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   const FLAGS = { IND: '🇮🇳', AUS: '🇦🇺', ENG: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', SA: '🇿🇦', NZ: '🇳🇿', WI: '🌴', AFG: '🇦🇫', SL: '🇱🇰', BAN: '🇧🇩', IRE: '🇮🇪', ZIM: '🇿🇼' };
   const roleLabel = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? 'Spinner' : 'Pacer') : { BAT: 'Batter', WK: 'Keeper', AR: 'All-rounder' }[p.role]);
   const roleIcon = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? '🌀' : '🔥') : { BAT: '🏏', WK: '🧤', AR: '⚡' }[p.role]);
@@ -160,6 +163,8 @@
     S = st;
     onStateChange();
     render();
+    if (S.status !== 'auction') ui.misShown = false;
+    else if (S.myMission && !ui.misShown) { ui.misShown = true; setTimeout(missionIntro, 400); }
     renderVoice();
     renderReactBar();
     renderSeatBanner();
@@ -170,7 +175,6 @@
     else if (fx.type === 'sold') sfx.sold();
     else if (fx.type === 'unsold') sfx.unsold();
     else if (fx.type === 'player') sfx.player();
-    else if (fx.type === 'results') sfx.win();
     if (fx.type === 'rtm') {
       sfx.player();
       if (S?.me?.team === fx.team) { navigator.vibrate?.([60, 40, 60]); toast(`RTM card? Decide now`, true); }
@@ -196,9 +200,13 @@
     if (c && c.phase === 'sold' && (!pc || pc.phase !== 'sold') && c.bid?.team === S.me.team) {
       toast(`${P.get(c.id).name} is yours for ${fmt(c.bid.amount)}!`, true);
     }
+    if (S.myMission?.done && prevS.myMission && !prevS.myMission.done) {
+      toast(`✅ Mission complete! +${S.missionPoints || 2} room points at the end. Keep it quiet 🤫`, true);
+      navigator.vibrate?.([40, 40, 40]);
+    }
     if (prevS.status !== S.status) {
       if (S.status === 'building') ui.draft = null;
-      if (S.status === 'results') setTimeout(confetti, 200);
+      if (S.status === 'results') setTimeout(() => { if (!ui.reveal) confetti(); }, 200); // the reveal fires its own at the winner
       window.scrollTo({ top: 0 });
     }
   }
@@ -577,21 +585,17 @@
     const box = $('#settings');
     if (box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
     const s = S.settings;
+    const rules = `<div class="rules-card"><b>IPL rules</b><span>${fmt(s.purse)} purse</span><span>Squad ${s.minSquad}-${s.maxSquad}</span><span>Max ${s.maxOverseas} overseas</span><span>${s.maxOverseasXI} overseas in the XI</span></div>`;
     if (!S.me.isHost) {
-      box.innerHTML = `<div class="settings-grid small">
-        <div>Purse: <b>${fmt(s.purse)}</b></div><div>Squad: <b>${s.minSquad}-${s.maxSquad}</b></div>
-        <div>Overseas in squad: <b>${s.maxOverseas}</b></div><div>Overseas in XI: <b>${s.maxOverseasXI}</b></div>
+      box.innerHTML = `${rules}<div class="settings-grid small">
         <div>No-bid timer: <b>${s.openTimer}s</b></div><div>After a bid: <b>${s.bidTimer}s +${s.warBonus}s per extra rival</b></div>
-        <div>Break between players: <b>${s.gap}s</b></div><div>Pool: <b>${s.poolSize === 'full' ? 'Full IPL 2027 list' : s.poolSize}</b></div>
+        <div>Break between players: <b>${s.gap}s</b></div><div>Pool: <b>${s.poolSize === 'full' ? 'Full IPL 2027 list' : s.poolSize === 'quick' ? 'Top 120' : 'Top 250'}</b></div>
         <div>Uncapped sets: <b>${s.uncappedSets === false ? 'left out' : 'at the end'}</b></div></div>`;
       return;
     }
     const num = (k, label, step = 1) => `<label>${label}<input type="number" data-k="${k}" step="${step}" min="${META.limits[k][0]}" max="${META.limits[k][1]}" value="${s[k]}" /></label>`;
-    box.innerHTML = `<div class="settings-grid">
-      <label>Purse per team<select data-k="purse">${[6000, 8000, 10000, 12000, 15000, 20000].map((v) => `<option value="${v}" ${s.purse === v ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select></label>
-      <label>Player pool<select data-k="poolSize">${[['full', `Full IPL 2027 list (${META.players.length} players)`], ['standard', 'Top 250 players'], ['quick', 'Top 120 players']].map(([v, l]) => `<option value="${v}" ${s.poolSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${num('maxSquad', 'Max squad')}${num('minSquad', 'Min squad (advisory)')}
-      ${num('maxOverseas', 'Max overseas in squad')}${num('maxOverseasXI', 'Max overseas in XI')}
+    box.innerHTML = `${rules}<div class="settings-grid">
+      <label style="grid-column:1/-1">Player pool<select data-k="poolSize">${[['full', `Full IPL 2027 list (${META.players.length} players)`], ['standard', 'Top 250 players'], ['quick', 'Top 120 players (best for up to 5 teams)']].map(([v, l]) => `<option value="${v}" ${s.poolSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${num('openTimer', 'No-bid timer (s)')}${num('bidTimer', 'Timer after a bid (s)')}
       ${num('warBonus', 'Extra secs per rival bidder')}${num('gap', 'Break between players (s)')}
       <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets !== false ? 'checked' : ''} style="width:auto" /> Mix it up: shuffle the set order and the players in each set (off = classic fixed order)</label>
@@ -887,6 +891,39 @@
       <div class="spacer"></div><button class="btn sm red" data-h="end">End auction</button></div>`;
   }
 
+  // ---------- secret mission ----------
+  // Hidden by default so friends glancing at your phone can't read it; tap to peek for a few seconds
+  function missionStrip() {
+    const m = S.myMission;
+    if (!m) return '';
+    const peek = ui.peekUntil > Date.now();
+    return `<div class="mission-strip ${peek ? 'open' : ''} ${m.done ? 'done' : ''}" data-mission>${peek
+      ? `<span>🤫 <b>${esc(m.text)}</b> <span class="small">${m.done ? '✅ Done!' : esc(m.progress || '')}</span></span>`
+      : `<span>🤫 Mission${m.done ? ' ✅' : ''} · tap to peek</span>`}</div>`;
+  }
+  function bindMission(root) {
+    const el = root.querySelector('[data-mission]');
+    if (!el) return;
+    el.onclick = () => {
+      ui.peekUntil = ui.peekUntil > Date.now() ? 0 : Date.now() + 4000;
+      render();
+      clearTimeout(ui.peekTimer);
+      ui.peekTimer = setTimeout(() => { ui.peekUntil = 0; if (S?.status === 'auction') render(); }, 4100);
+    };
+  }
+  function missionIntro() {
+    const m = S.myMission;
+    if (!m || S.status !== 'auction') return;
+    const key = `gavel_mis_${S.code}_${S.gameNo}`;
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { /* private mode */ }
+    if ($('#modal-root').innerHTML) { ui.misShown = false; try { localStorage.removeItem(key); } catch { /* */ } return; } // another dialog is open, try on the next update
+    const root = $('#modal-root');
+    root.innerHTML = `<div class="modal-back"><div class="modal card mission-modal"><div style="font-size:44px">🤫</div><h3>Your secret mission</h3>
+      <p class="mission-text">${esc(m.text)}</p><p class="small muted">Complete it for +${S.missionPoints || 2} room points. Nobody else can see this. Tap the 🤫 strip above the bid bar to peek at it any time.</p>
+      <button class="btn gold block" id="misOk">Got it</button></div></div>`;
+    $('#misOk').onclick = () => { root.innerHTML = ''; };
+  }
+
   function renderStage() {
     const st = $('#stage');
     const c = S.current;
@@ -905,8 +942,9 @@
       } else {
         html = `<div class="held"><h2>Getting the next player…</h2></div>`;
       }
-      morph(st, html + hostBar());
+      morph(st, missionStrip() + html + hostBar());
       bindHost(st);
+      bindMission(st);
       return;
     }
     const p = P.get(c.id);
@@ -921,6 +959,7 @@
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>
         <circle id="ring" data-live cx="66" cy="66" r="58" stroke="#FFB627" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="0"/></svg>
         <div class="num led" id="tnum" data-live>-</div><div class="lbl">${c.phase === 'rtm' ? 'RTM' : c.phase !== 'bidding' ? '' : c.bid ? 'to sell' : 'no bids'}</div></div></div>`;
+    html += missionStrip();
 
     if (c.phase === 'bidding') {
       html += `<div class="bidline">${lead ? teamBadge(lead.code, ';height:34px;min-width:58px;font-size:18px') : ''}
@@ -951,15 +990,32 @@
       }
     } else if (c.phase === 'rtm') {
       const r = c.rtm;
+      const step = r.step || 'offer';
       const holder = S.teams.find((x) => x.code === r.team);
       const winner = S.teams.find((x) => x.code === r.winner);
       const mine = S.me.team === r.team;
+      const iWon = S.me.team === r.winner;
+      const cards = S.rtmCards?.[r.team] ?? 0;
+      const hn = esc(holder.owner?.name || r.team);
+      const wn = esc(winner.owner?.name || r.winner);
+      const minRaise = nextBidFrom(r.price);
+      const text = step === 'offer'
+        ? `${esc(winner.name)} won the bid at <b>${fmt(r.price)}</b>. ${mine ? `You released him in the trade window. Use RTM and ${wn} gets one final raise, then you decide again.` : `${hn} can use an RTM card. If they do, ${wn} gets one final raise.`}`
+        : step === 'raise'
+          ? `${hn} used RTM at <b>${fmt(r.price)}</b>. ${iWon ? 'You get one final raise. Raise, and they must match it or lose him. No raise, and he goes back to them.' : `${wn} gets one final raise.`}`
+          : `${wn} raised to <b>${fmt(r.price)}</b>. ${mine ? 'Match it and he is yours. Let him go and you keep your RTM card.' : `${hn} must match it or let him go.`}`;
       html += `<div class="rtm-box">${teamBadge(r.team, ';height:34px;min-width:58px;font-size:18px')}
-        <div class="grow"><div class="rtm-title">Right to Match</div>
-        <div class="small">${esc(winner.name)} won the bid at <b>${fmt(r.price)}</b>. ${mine ? `You released him in the trade window. Match the price and he's yours again.` : `${esc(holder.owner?.name || r.team)} can match it with an RTM card.`}</div></div></div>
-        ${mine ? `<div class="bid-actions"><button class="btn gold bid-main" id="rtmUse">Use RTM · ${fmt(r.price)}</button>
-          <div class="row" style="justify-content:space-between"><span class="small muted">${S.rtmCards?.[r.team] ?? 0} card${(S.rtmCards?.[r.team] ?? 0) === 1 ? '' : 's'} left</span><button class="btn sm" id="rtmSkip">Let him go</button></div></div>`
-        : `<p class="small muted" style="margin:10px 22px 0">Waiting for ${esc(holder.owner?.name || r.team)}…</p>`}`;
+        <div class="grow"><div class="rtm-title">Right to Match${step === 'raise' ? ' · final raise' : step === 'match' ? ' · match?' : ''}</div>
+        <div class="small">${text}</div></div></div>`;
+      if (mine && step !== 'raise') {
+        html += `<div class="bid-actions"><button class="btn gold bid-main" id="rtmUse">${step === 'offer' ? `Use RTM · ${fmt(r.price)}` : `Match · ${fmt(r.price)}`}</button>
+          <div class="row" style="justify-content:space-between"><span class="small muted">${cards} card${cards === 1 ? '' : 's'} left</span><button class="btn sm" id="rtmSkip">Let him go</button></div></div>`;
+      } else if (iWon && step === 'raise') {
+        html += `<div class="bid-actions"><div class="row wrap" style="gap:8px">${[0, 50, 100, 200].map((x) => `<button class="btn ${x === 0 ? 'gold bid-main' : ''}" data-raise="${minRaise + x}">${x === 0 ? `Raise to ${fmt(minRaise)}` : fmt(minRaise + x)}</button>`).join('')}</div>
+          <div class="row" style="justify-content:flex-end"><button class="btn sm" id="rtmNoRaise">No raise, let him go back</button></div></div>`;
+      } else {
+        html += `<p class="small muted" style="margin:10px 22px 0">Waiting for ${step === 'raise' ? wn : hn}…</p>`;
+      }
     } else {
       const sold = c.phase === 'sold';
       const t = sold ? S.teams.find((x) => x.code === c.bid.team) : null;
@@ -969,10 +1025,13 @@
     }
     morph(st, html + hostBar());
     bindHost(st);
+    bindMission(st);
     st.querySelectorAll('[data-bid]').forEach((b) => (b.onclick = () => call('bid', { amount: Number(b.dataset.bid) })));
     $('#passBtn') && ($('#passBtn').onclick = () => call('pass'));
     $('#rtmUse') && ($('#rtmUse').onclick = () => call('rtm:decide', { use: true }));
     $('#rtmSkip') && ($('#rtmSkip').onclick = () => call('rtm:decide', { use: false }));
+    st.querySelectorAll('[data-raise]').forEach((b) => (b.onclick = () => call('rtm:raise', { amount: Number(b.dataset.raise) })));
+    $('#rtmNoRaise') && ($('#rtmNoRaise').onclick = () => call('rtm:raise', { amount: null }));
     $('#doneBtn') && ($('#doneBtn').onclick = async () => {
       const mine = S.teams.find((t) => t.code === S.me.team);
       const have = mine?.players?.length ?? 0;
@@ -1135,22 +1194,18 @@
     });
     const judgePanel = $('#judgePanel');
     if (S.me.isHost) {
-      morph(judgePanel, META.aiJudge
-        ? `<button class="btn gold block" id="judgeBtn">⚖️ Judge with ${META.aiJudge.startsWith('gemini') ? 'Gemini' : 'Claude'}</button><button class="btn sm block" id="chatJudgeBtn" style="margin-top:8px">Use my own Claude / ChatGPT instead</button><button class="btn sm block" id="quickJudgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>`
-        : `<button class="btn gold block" id="chatJudgeBtn">🤖 Judge with my Claude / ChatGPT</button><button class="btn sm block" id="quickJudgeBtn" style="margin-top:8px">Quick judge (built-in scorer)</button>
-           <p class="hint">Your own AI app gives the full verdict for free with your subscription. The built-in scorer is instant but simpler.</p>`);
-      const pendingOk = async () => {
+      morph(judgePanel, `<button class="btn gold block" id="startJudgeBtn">⚖️ Start judging</button>
+        <p class="hint">Locks every XI. You copy a prompt into ChatGPT or Claude and paste its answer back. Everyone else plays a guessing game meanwhile.</p>`);
+      $('#startJudgeBtn').onclick = async () => {
         const pending = S.teams.filter((t) => t.owner && t.count && !t.lineupSubmitted).map((t) => t.code);
-        return !pending.length || confirmBox('Judge now?', `${pending.join(', ')} haven't submitted. Their saved draft (or an auto-picked XI) will be used.`, 'Judge now');
+        if (pending.length && !(await confirmBox('Start judging now?', `${pending.join(', ')} haven't submitted. Their saved draft (or an auto-picked XI) will be used.`, 'Start judging'))) return;
+        call('host:startJudging');
       };
-      $('#judgeBtn') && ($('#judgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge'); });
-      $('#quickJudgeBtn').onclick = async () => { if (await pendingOk()) call('host:judge', { mode: 'builtin' }); };
-      $('#chatJudgeBtn').onclick = async () => { if (await pendingOk()) openChatJudge(); };
     } else {
-      morph(judgePanel, '<p class="hint">The host runs the judge once everyone has submitted.</p>');
+      morph(judgePanel, '<p class="hint">The host starts judging once everyone has submitted.</p>');
     }
     $('#subStatus').innerHTML = S.teams.filter((t) => t.owner).map((t) => `<div class="member">${teamBadge(t.code)}<span class="grow">${esc(t.owner.name)}</span>
-      <span class="small muted">${t.count} players</span>${t.lineupSubmitted ? '<span class="chip green">Submitted</span>' : '<span class="chip">Building</span>'}</div>`).join('');
+      <span class="small ${t.count < S.settings.minSquad ? 'short' : 'muted'}">${t.count}/${S.settings.minSquad}+ players</span>${t.lineupSubmitted ? '<span class="chip green">Submitted</span>' : '<span class="chip">Building</span>'}</div>`).join('');
     $('#judgeErr').innerHTML = S.judgeError ? `<p class="block-msg" style="text-align:left;margin-top:10px">${esc(S.judgeError)}</p>` : '';
     renderTabs(['squads', 'chat']);
 
@@ -1363,117 +1418,207 @@
   // ---------- judging in progress ----------
   // Live status from the server (packing, sent, retrying, reading), a time bar with the automatic
   // give-up point, and host escape hatches so the room can't get stuck here.
+  // ---------- judging: host fetches the AI verdict, everyone else guesses ----------
   function renderJudging() {
-    const fresh = setView('judging', `${topbar()}<div class="page"><div class="card pad judging-card" id="judgeCard"></div>
-      <div class="card pad" style="margin-top:14px" id="xiWall"></div>
+    const js = S.judgeStatus || {};
+    const host = S.members.find((m) => m.isHost);
+    const hostName = esc(host?.name || 'The host');
+    const fresh = setView('judging', `${topbar()}<div class="page"><div class="judge-layout">
+      <div class="card pad judging-card" id="judgeCard"></div><div class="card pad" id="waitPanel"></div></div>
       <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>`);
-    morph($('#xiWall'), xiWallHtml());
-    if (fresh) bindTopbar();
-    const js = S.judgeStatus || { phase: 'starting', kind: 'ai' };
-    const who = js.kind === 'builtin' ? 'the built-in scorer' : META.aiJudge?.startsWith('gemini') ? 'Gemini' : META.aiJudge?.startsWith('claude') ? 'Claude' : 'the judge';
-    const stepNo = { starting: 0, sending: 1, retrying: 1, reading: 2 }[js.phase] ?? 0;
-    const steps = ['Every XI packed up', `Sent to ${who}${js.of > 1 ? ` · try ${js.attempt} of ${js.of}` : ''}`, 'Verdict received, reading it'];
-    morph($('#judgeCard'), `<div class="jhead"><div class="jscale">⚖️</div>
-        <h2>The judge is deliberating…</h2>
-        <p class="muted">Weighing batting, bowling, balance, how each XI handles different IPL pitches, Impact Player calls and captaincy.</p></div>
-      <ol class="jsteps">${steps.map((t, i) => `<li class="${i < stepNo ? 'done' : i === stepNo ? (js.phase === 'retrying' ? 'warn' : 'now') : ''}"><span class="dot">${i < stepNo ? '✓' : i + 1}</span>${esc(t)}</li>`).join('')}</ol>
-      <div class="jmsg ${js.phase === 'retrying' ? 'warn' : ''}">${esc(js.msg || '')}</div>
-      <div class="jbar"><i id="jbarFill" data-live></i></div>
-      <div class="row small muted"><span id="jtime" data-live>0:00</span><span class="spacer"></span><span>Stops on its own at ${Math.floor((js.limit || 150000) / 60000)}:${String(Math.round(((js.limit || 150000) % 60000) / 1000)).padStart(2, '0')}</span></div>
-      <div id="jwarn" class="jwarn" data-live></div>
-      ${S.me.isHost ? `<div class="jactions"><div class="small muted" style="width:100%">Taking too long? Switch judges:</div>
-        <button class="btn" id="jChat">📋 Use my Claude / ChatGPT</button><button class="btn" id="jQuick">⚡ Quick built-in judge</button><button class="btn red sm" id="jStop">Stop</button></div>`
-        : '<p class="small muted" style="margin-top:14px">If this takes too long, the host can switch to another judge.</p>'}`);
+    if (fresh) { bindTopbar(); ui.judgeKey = null; }
     if (S.me.isHost) {
-      $('#jChat').onclick = async () => {
-        const r = await call('host:cancelJudge');
-        if (r.ok || S.status === 'building') openChatJudge();
-      };
-      $('#jQuick').onclick = () => call('host:judge', { mode: 'builtin' });
-      $('#jStop').onclick = async () => {
-        if (await confirmBox('Stop the judge?', 'Everyone goes back to their XIs. You can judge again any time.', 'Stop', true)) call('host:cancelJudge');
-      };
+      // built once per round so the pasted text and copy state survive state updates
+      if (ui.judgeKey !== js.code) {
+        ui.judgeKey = js.code;
+        $('#judgeCard').innerHTML = `<h2 style="font-size:26px">Get the AI verdict</h2>
+          <ol class="paste-steps">
+            <li><b>Tap Copy prompt.</b><div class="row" style="margin-top:8px"><button class="btn gold sm" id="cpPrompt">📋 Copy prompt</button><span class="small muted" id="cpState"></span></div>
+              <textarea id="promptBox" class="hide" rows="4" readonly></textarea></li>
+            <li><b>Paste it into ChatGPT or Claude.</b> Turn on web search if you have it.
+              <div class="row wrap" style="margin-top:8px"><a class="btn sm" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a><a class="btn sm" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
+            <li><b>Wait until the answer is completely finished.</b> With search on, this can take a couple of minutes.</li>
+            <li><b>Copy the whole answer and paste it here, exactly as it is.</b>
+              <textarea id="replyBox" rows="5" placeholder="Paste the AI's whole answer here" style="margin-top:8px"></textarea>
+              <button class="btn gold block" id="cjSubmit" style="margin-top:8px">Show results</button><div id="pasteErr"></div></li>
+          </ol>
+          <p class="hint">Don't edit or shorten it. The game reads the scores block at the end, and any change can stop the verdict from loading. Everyone can read the raw answer after the reveal.</p>
+          <div class="row wrap small muted" style="margin-top:10px"><span>Verdict code <b class="mono" style="color:var(--text)">${esc(js.code || '')}</b></span><span class="spacer"></span><span id="jtime" data-live></span></div>
+          <div class="row wrap" style="margin-top:12px;gap:8px"><button class="btn sm" id="jQuick">⚡ Use the built-in judge instead</button><button class="btn sm red" id="jCancel">Back to XIs</button></div>`;
+        $('#cpPrompt').onclick = async () => {
+          const res = await call('host:judgePrompt');
+          if (!res.ok) return;
+          const box = $('#promptBox');
+          box.value = res.prompt;
+          try {
+            await navigator.clipboard.writeText(res.prompt);
+            $('#cpState').textContent = 'Copied. Paste it into a new chat.';
+          } catch {
+            box.classList.remove('hide');
+            box.focus();
+            box.select();
+            $('#cpState').textContent = 'Select all of this text and copy it.';
+          }
+        };
+        $('#cjSubmit').onclick = async () => {
+          const text = $('#replyBox').value.trim();
+          const err = $('#pasteErr');
+          if (!text) { err.innerHTML = '<p class="block-msg">Paste the AI\'s answer first.</p>'; return; }
+          const btn = $('#cjSubmit');
+          btn.disabled = true;
+          const res = await call('host:judgeManual', { text }, true);
+          btn.disabled = false;
+          err.innerHTML = res.ok ? '' : `<p class="block-msg" style="text-align:left">${esc(res.error || 'Could not read that answer.')}</p>`;
+        };
+        $('#jQuick').onclick = async () => {
+          if (await confirmBox('Use the built-in judge?', 'Instant, but it judges from player ratings only, not current form. Guesses are still scored.', 'Use built-in judge')) call('host:judgeBuiltin');
+        };
+        $('#jCancel').onclick = async () => {
+          if (await confirmBox('Back to XIs?', 'Judging is cancelled, everyone can edit their XI again and guesses are cleared.', 'Back to XIs', true)) call('host:cancelJudge');
+        };
+      }
+    } else {
+      morph($('#judgeCard'), `<div class="jhead"><div class="jscale">⚖️</div>
+        <h2>${hostName} is asking the AI judge.</h2>
+        <p class="muted">The answer gets pasted in exactly as the AI wrote it, and you can read it after the reveal.</p>
+        <p class="small muted">${host && !host.online ? `${hostName} is in ChatGPT or Claude right now, so they show as offline. That's normal.` : 'This usually takes a couple of minutes.'}</p>
+        <div class="small muted" id="jtime" data-live></div></div>`);
     }
+    renderWaitPanel();
     renderTabs(['squads', 'chat']);
     tickJudging();
+  }
+  function renderWaitPanel() {
+    const q = S.quiz;
+    const tab = q ? ui.waitTab || 'guess' : 'xi';
+    const head = `<div class="wait-head"><b>While you wait:</b> ${q ? 'play the guessing game or check out everyone\'s XI.' : 'check out everyone\'s XI.'}</div>
+      ${q ? `<div class="tabs wait-tabs"><button class="tab ${tab === 'guess' ? 'on' : ''}" data-wt="guess">🔮 Guess</button><button class="tab ${tab === 'xi' ? 'on' : ''}" data-wt="xi">Everyone's XI</button></div>` : ''}`;
+    let body;
+    if (tab === 'guess') {
+      const done = q.questions.filter((x) => q.mine[x.id]).length;
+      body = `<p class="oracle-note">🔮 <b>Get the most guesses right and win the Oracle badge at the reveal.</b> Ties share it. Picks stay hidden until then.</p>
+        ${q.questions.map((x, i) => `<div class="guess-q"><div class="guess-t">${i + 1}. ${esc(x.text)}</div><div class="guess-opts">${q.teams.map((t) => {
+          const team = S.teams.find((y) => y.code === t);
+          const on = q.mine[x.id] === t;
+          return `<button class="guess-opt ${on ? 'on' : ''}" data-q="${x.id}" data-t="${t}" style="--tc:${team.color};--tt:${team.text}"><b>${t}</b><span>${esc(team.owner?.name || '')}</span></button>`;
+        }).join('')}</div></div>`).join('')}
+        <p class="small muted" style="margin-top:10px">${done === q.questions.length ? '✓ All picked. You can change them until the verdict lands. ' : ''}${q.guessed} of ${q.players} have guessed everything.</p>`;
+    } else {
+      body = xiWallHtml();
+    }
+    const box = $('#waitPanel');
+    morph(box, head + body);
+    box.onclick = (e) => {
+      const wt = e.target.closest('[data-wt]');
+      if (wt) { ui.waitTab = wt.dataset.wt; renderWaitPanel(); return; }
+      const g = e.target.closest('[data-q]');
+      if (g) {
+        const same = S.quiz?.mine?.[g.dataset.q] === g.dataset.t;
+        call('guess', { qid: g.dataset.q, team: same ? null : g.dataset.t });
+      }
+    };
   }
   function tickJudging() {
     const js = S?.status === 'judging' ? S.judgeStatus : null;
     const tEl = $('#jtime');
     if (!js || !tEl) return;
-    const elapsed = Math.max(0, Date.now() + clockOffset - js.startedAt);
-    const limit = js.limit || 150000;
-    const sec = Math.floor(elapsed / 1000);
-    tEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} elapsed`;
-    const fill = $('#jbarFill');
-    fill.style.width = `${Math.min(100, (elapsed / limit) * 100)}%`;
-    fill.style.background = elapsed > limit * 0.66 ? 'var(--ball)' : elapsed > 30000 ? '#FF8A1F' : 'var(--amber)';
-    $('#jwarn').textContent = elapsed > 30000
-      ? (S.me.isHost ? 'This is taking longer than usual. Free AI tiers get busy; you can switch judges below.' : 'Taking longer than usual…')
-      : '';
+    const sec = Math.floor(Math.max(0, Date.now() + clockOffset - js.startedAt) / 1000);
+    tEl.textContent = `⏱ ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   }
-  setInterval(tickJudging, 500);
-
-  // ---------- judge with your own AI app (copy / paste) ----------
-  function openChatJudge() {
-    const root = $('#modal-root');
-    root.innerHTML = `<div class="modal-back"><div class="modal card wide">
-      <h3>Judge with your own AI app</h3>
-      <p class="hint" style="margin-top:0">Uses your Claude or ChatGPT subscription, so it costs nothing extra.</p>
-      <ol class="mini-steps">
-        <li><b>Copy the judging prompt.</b> It has every team's XI, Impact subs and prices.
-          <div class="row" style="margin-top:8px"><button class="btn sm gold" id="cpPrompt">Copy prompt</button><span class="small muted" id="cpState"></span></div>
-          <textarea id="promptBox" class="hide" rows="4" readonly></textarea></li>
-        <li><b>Paste it into a new chat.</b>
-          <div class="row wrap" style="margin-top:8px"><a class="btn sm" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a><a class="btn sm" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a></div></li>
-        <li><b>Copy its whole reply and paste it here.</b>
-          <textarea id="replyBox" rows="6" placeholder='{ "winner": "CSK", ... }' style="margin-top:8px"></textarea></li>
-      </ol>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="cjCancel">Cancel</button><button class="btn gold" id="cjSubmit">Show results</button></div>
-    </div></div>`;
-    root.onclick = null;
-    const close = () => { root.innerHTML = ''; };
-    $('#cjCancel').onclick = close;
-    $('#cpPrompt').onclick = async () => {
-      const res = await call('host:judgePrompt');
-      if (!res.ok) return;
-      const box = $('#promptBox');
-      box.value = res.prompt;
-      try {
-        await navigator.clipboard.writeText(res.prompt);
-        $('#cpState').textContent = 'Copied. Now paste it into a new chat.';
-      } catch {
-        box.classList.remove('hide');
-        box.focus();
-        box.select();
-        $('#cpState').textContent = 'Select all of this text and copy it.';
-      }
-    };
-    $('#cjSubmit').onclick = async () => {
-      const text = $('#replyBox').value.trim();
-      if (!text) return toast('Paste the reply from Claude or ChatGPT first');
-      const res = await call('host:judgeManual', { text });
-      if (res.ok) close();
-    };
-  }
+  setInterval(tickJudging, 1000);
 
   // ---------- results ----------
+  // A fresh verdict is revealed one team at a time, last place first, then the winner.
+  // Anyone who opens the page later (or taps Skip) sees the full results straight away.
+  function revealKey(r) { return `gavel_rev_${S.code}_${r.ts}`; }
   function renderResults() {
     const r = S.result;
     if (!r) return;
-    const w = S.teams.find((t) => t.code === r.winner);
-    const fresh = setView('results', `${topbar('<button class="btn sm" id="newRoom">New room</button>')}<div class="page"><div id="postPanel"></div><div id="resultsPage"></div></div>`);
+    const fresh = setView('results', `${topbar('<button class="btn sm" id="newRoom">New room</button>')}<div class="page"><div id="postPanel"></div><div id="resultsPage"></div>
+      <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>`);
     if (fresh) {
       bindTopbar();
       ui.resultTs = null;
       $('#newRoom').onclick = () => { localStorage.removeItem('ipl_last'); location.href = '/'; };
     }
-    renderPostPanel();
+    renderTabs(['squads', 'log', 'chat']);
     if (ui.resultTs === r.ts) {
-      renderTabs(['squads', 'log', 'chat']);
+      renderPostPanel();
+      if (!ui.reveal) refreshStandings();
       return;
     }
     ui.resultTs = r.ts;
+    clearTimeout(ui.revealTimer);
+    const seen = (() => { try { return localStorage.getItem(revealKey(r)); } catch { return '1'; } })();
+    const recent = Date.now() + clockOffset - r.ts < 10 * 60000;
+    ui.reveal = !seen && recent && r.teams.length > 1 ? { step: 0 } : null;
+    if (ui.reveal) revealStep();
+    else { drawResults(); if (recent && !seen) sfx.win(); }
+    renderPostPanel();
+  }
+  function endReveal() {
+    clearTimeout(ui.revealTimer);
+    ui.reveal = null;
+    try { localStorage.setItem(revealKey(S.result), '1'); } catch { /* private mode */ }
+    drawResults();
+    renderPostPanel();
+    window.scrollTo({ top: 0 });
+  }
+  // step k shows the team in position n-k (last place first); step n is the winner
+  function revealStep() {
+    const r = S.result;
+    const rv = ui.reveal;
+    if (!rv || !r) return;
+    const n = r.teams.length;
+    const idx = n - 1 - rv.step;
+    const t = r.teams[idx];
+    const team = S.teams.find((x) => x.code === t.team);
+    const shown = r.teams.slice(idx + 1);
+    const last = idx === 0;
+    $('#resultsPage').innerHTML = `<div class="card pad reveal-card">
+        <div class="section-title" style="margin:0 0 6px;color:var(--gold)">${r.stage === 'mini' ? 'Final verdict' : 'Mega auction verdict'} · revealing last to first</div>
+        <div class="reveal-pos">${last ? '🏆 And the winner is…' : `#${idx + 1}`}</div>
+        <div class="reveal-body ${last ? 'win' : ''}" style="--tc:${team.color}">${teamBadge(t.team, ';height:34px;min-width:70px;font-size:20px')}
+          <h2>${esc(team.owner?.name || team.name)}</h2><div class="score">${t.score}<small> / 100</small></div>
+          ${t.verdict ? `<p>${esc(t.verdict)}</p>` : ''}
+          ${buysHtml(t)}</div>
+        ${shown.length ? `<div class="reveal-ladder">${shown.map((x) => `<div class="row">${teamBadge(x.team)}<span class="grow">#${r.teams.indexOf(x) + 1} ${esc(S.teams.find((y) => y.code === x.team)?.owner?.name || '')}</span><b>${x.score}</b></div>`).join('')}</div>` : ''}
+        <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn sm" id="skipReveal">Skip to results</button></div></div>`;
+    $('#skipReveal').onclick = endReveal;
+    if (last) { confetti(); sfx.win(); }
+    ui.revealTimer = setTimeout(() => {
+      if (!ui.reveal) return;
+      if (last) return endReveal();
+      rv.step += 1;
+      revealStep();
+    }, last ? 4000 : 3200);
+  }
+  function buysHtml(t) {
+    return `${t.bestBuy ? `<p class="small buy good"><b>Best buy:</b> ${esc(t.bestBuy)}</p>` : ''}${t.worstBuy ? `<p class="small buy bad"><b>Worst buy:</b> ${esc(t.worstBuy)}</p>` : ''}`;
+  }
+  function quizHtml(q) {
+    if (!q || !q.questions?.length) return '';
+    const oracleNames = q.players.filter((p) => q.oracles.includes(p.userId)).map((p) => esc(p.name));
+    return `<div class="card pad quiz-res"><h2 style="font-size:24px">🔮 Guessing game</h2>
+      ${q.questions.map((x) => {
+        const total = Object.values(x.votes).reduce((a, v) => a + v.length, 0);
+        const rows = Object.entries(x.votes).sort((a, b) => b[1].length - a[1].length);
+        return `<div class="qr"><div class="qr-q">${esc(x.text)} <span class="qr-a">✅ ${x.correct.map((c) => teamBadge(c)).join(' ') || 'n/a'}</span></div>
+          ${rows.length ? rows.map(([t, names]) => `<div class="qr-row ${x.correct.includes(t) ? 'ok' : ''}">${teamBadge(t)}<span class="pct">${Math.round((names.length / total) * 100)}%</span><span class="grow small">${names.map(esc).join(', ')}</span></div>`).join('') : '<div class="small muted">Nobody guessed this one.</div>'}</div>`;
+      }).join('')}
+      ${q.players.length ? `<div class="qr-scores small">${q.players.map((p) => `<span class="chip ${q.oracles.includes(p.userId) ? 'gold' : ''}">${esc(p.name)} ${p.right}/${q.outOf}</span>`).join(' ')}</div>` : ''}
+      <div class="oracle-win">${oracleNames.length ? `🔮 <b>Oracle${oracleNames.length > 1 ? 's' : ''}:</b> ${oracleNames.join(', ')}` : 'Nobody got one right. No Oracle this round.'}</div></div>`;
+  }
+  function refreshStandings() {
+    const box = $('#standingsBox');
+    if (box) morph(box, standingsHtml());
+    const mb = $('#missionsBox');
+    if (mb) morph(mb, missionsHtml(S.result?.missions));
+  }
+  function drawResults() {
+    const r = S.result;
+    if (!r) return;
+    const w = S.teams.find((t) => t.code === r.winner);
     const mega = S.megaResult;
     const megaScore = (code) => mega?.teams.find((t) => t.team === code)?.score;
     const sub = (label, v) => `<div class="bar"><span>${label}</span><i><b style="width:${v * 10}%"></b></i><span>${v}</span></div>`;
@@ -1485,11 +1630,10 @@
         <h1>${esc(w.name)}</h1><div class="muted">Owned by <b style="color:var(--text)">${esc(w.owner?.name || '')}</b></div>
         ${mega && mega.winner !== r.winner ? `<p class="small" style="color:var(--gold2)">New champion! ${esc(mega.winner)} won the mega auction round.</p>` : ''}
         ${r.headline ? `<p style="font-size:18px;font-weight:600">${esc(r.headline)}</p>` : ''}<p>${esc(r.summary)}</p>
-        <p class="small muted" style="margin-top:14px">${r.judge && /^(claude|gemini):/.test(r.judge) ? `Judged by ${r.judge.startsWith('gemini') ? 'Gemini' : 'Claude'} (${esc(r.judge.split(':')[1] || '')})` : r.judge === 'manual' ? "Judged by the host's AI app" : 'Judged by the built-in scorer'}</p>
+        <p class="small muted" style="margin-top:14px">${r.judge === 'manual' ? "Judged by the host's ChatGPT / Claude" : 'Judged by the built-in scorer (player ratings only)'}</p>
         ${gameStart() ? `<p class="small muted stage-times">⏱ ${stageTimes()}</p>` : ''}
       </div>
       ${S.me.team && r.teams.some((t) => t.team === S.me.team) ? `<div class="row" style="justify-content:center;margin:12px 0 0"><button class="btn" id="shareCard">📤 Share my team card</button></div>` : ''}
-      ${standingsHtml()}
       <div class="rank-grid">${r.teams.map((t, i) => {
         const team = S.teams.find((x) => x.code === t.team);
         const l = lu[t.team] || { xi: [], impact: [] };
@@ -1502,6 +1646,7 @@
           ${delta != null ? `<span class="chip ${delta > 0 ? 'green' : delta < 0 ? 'red' : ''}" style="margin-bottom:10px">mega ${before} → ${delta > 0 ? '+' : ''}${delta}</span>` : ''}</div>
           <div class="sub-bars">${sub('Batting', t.batting)}${sub('Bowling', t.bowling)}${sub('Balance', t.balance)}${t.conditions != null ? sub('Pitches', t.conditions) : ''}${sub('Impact', t.impact)}${sub('Captain', t.captaincy)}</div>
           ${t.verdict ? `<p style="margin:8px 0">${esc(t.verdict)}</p>` : ''}
+          ${buysHtml(t)}
           ${t.venueNote ? `<p class="small" style="margin:6px 0"><span class="muted">Across venues:</span> ${esc(t.venueNote)}</p>` : ''}
           ${t.strengths?.length ? `<div class="section-title">Strengths</div><ul>${t.strengths.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${t.weaknesses?.length ? `<div class="section-title">Weaknesses</div><ul>${t.weaknesses.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
@@ -1511,14 +1656,30 @@
             <div class="small"><span class="muted">Impact subs:</span> ${l.impact.map((id, k) => `${k === 0 ? '⭐ ' : ''}${esc(P.get(id).name)}`).join(', ') || 'none'}</div></details>
         </div>`;
       }).join('')}</div>
+      ${quizHtml(r.quiz)}
+      <div id="missionsBox">${missionsHtml(r.missions)}</div>
+      <div id="standingsBox">${standingsHtml()}</div>
+      ${r.rivalries?.length ? rivalriesHtml(r.rivalries) : ''}
       ${r.awards?.length ? `<h2 class="awards-h">Awards</h2><div class="awards">${r.awards.map((a) => `<div class="card pad award">
         <div class="award-top"><span class="award-ico">${a.icon || '🏅'}</span><span class="award-title">${esc(a.title || '')}</span></div>
         ${a.player ? `<div class="award-player">${esc(a.player)}</div>` : ''}
         ${a.team ? `<div class="row" style="gap:8px;margin:4px 0 6px">${teamBadge(a.team)}<span class="small">${esc(a.owner || '')}</span></div>` : ''}
         <div class="small muted">${esc(a.reason || a.detail || '')}</div></div>`).join('')}</div>` : ''}
-      <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div>`;
+      ${r.raw ? `<details class="card pad raw-answer"><summary><b>Read the AI's full answer</b> <span class="small muted">exactly as the host pasted it</span></summary><pre>${esc(r.raw)}</pre></details>` : ''}`;
     $('#shareCard') && ($('#shareCard').onclick = () => shareTeamCard());
-    renderTabs(['squads', 'log', 'chat']);
+  }
+  function missionsHtml(list) {
+    if (!list?.length) return '';
+    return `<div class="card pad missions-res"><h2 style="font-size:24px">🤫 Secret missions</h2>
+      <p class="small muted" style="margin:2px 0 10px">Each owner had one. Completed missions add +${S.missionPoints || 2} to the room table.</p>
+      ${list.map((m) => `<div class="mis-row ${m.done ? 'ok' : ''}">${teamBadge(m.team)}<div class="grow"><b>${esc(m.owner)}</b><div class="small">${esc(m.text)}</div><div class="small muted">${esc(m.progress || '')}</div></div>
+        <span class="mis-res">${m.done ? `✅ +${m.pts}` : '❌'}</span></div>`).join('')}</div>`;
+  }
+  function rivalriesHtml(list) {
+    if (!list?.length) return '';
+    const nm = (t) => esc(S.teams.find((x) => x.code === t)?.owner?.name || t);
+    return `<div class="card pad rivals"><h2 style="font-size:24px">⚔️ Rivalries</h2>
+      ${list.map((r) => `<div class="rival-row">${teamBadge(r.a)}<span class="grow"><b>${nm(r.a)}</b> beat <b>${nm(r.b)}</b> in ${r.aWins} bidding war${r.aWins === 1 ? '' : 's'}${r.bWins ? `, ${nm(r.b)} won ${r.bWins}` : ''}.</span>${teamBadge(r.b)}</div>`).join('')}</div>`;
   }
 
   // Room points table: one column per verdict, total last. Carries across games in this room.
@@ -1527,19 +1688,22 @@
     if (!log.length) return '';
     const rows = (S.standings || []).filter((r) => S.teams.find((t) => t.code === r.team)?.owner || r.points);
     const over = S.final;
+    const hasMissions = rows.some((r) => r.mission != null);
     return `<div class="card pad standings"><div class="row"><h2 style="font-size:24px">Room table</h2><div class="spacer"></div>
       <span class="chip">Game ${S.gameNo}</span></div>
-      <p class="small muted" style="margin:2px 0 10px">Every verdict pays 10 · 7 · 5 · 4 · 3 · 2 · 1 points by rank. The table carries on if you play another game in this room.</p>
-      <div class="table-wrap"><table class="pts"><thead><tr><th></th><th>Team</th>${log.map((l) => `<th>${esc(l.label)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
+      <p class="small muted" style="margin:2px 0 10px">Each verdict: the top team gets 10, everyone else loses 1 point for every 3 judge points behind (never below 1).${hasMissions ? ' A completed secret mission adds 2.' : ''} The table carries on if you play another game in this room.</p>
+      <div class="table-wrap"><table class="pts"><thead><tr><th></th><th>Team</th>${log.map((l) => `<th>${esc(l.label)}</th>`).join('')}${hasMissions ? '<th>Mission</th>' : ''}<th>Total</th></tr></thead><tbody>
       ${rows.map((r, i) => {
         const team = S.teams.find((t) => t.code === r.team);
-        return `<tr class="${i === 0 ? 'lead' : ''}"><td>${i === 0 && over ? '🏆' : i + 1}</td><td><div class="row" style="gap:8px;flex-wrap:nowrap">${teamBadge(r.team)}<span class="nm">${esc(team?.owner?.name || '')}</span></div></td>
-          ${log.map((l) => { const x = l.rows.find((y) => y.team === r.team); return `<td>${x ? x.pts : '·'}</td>`; }).join('')}<td><b>${r.points}</b></td></tr>`;
+        const orc = team?.owner && S.oracles?.[team.owner.userId];
+        return `<tr class="${i === 0 ? 'lead' : ''}"><td>${i === 0 && over ? '🏆' : i + 1}</td><td><div class="row" style="gap:8px;flex-wrap:nowrap">${teamBadge(r.team)}<span class="nm">${esc(team?.owner?.name || '')}${orc ? ` <span title="Oracle badges">🔮${orc > 1 ? `×${orc}` : ''}</span>` : ''}</span></div></td>
+          ${log.map((l) => { const x = l.rows.find((y) => y.team === r.team); return `<td>${x ? pts(x.pts) : '·'}</td>`; }).join('')}${hasMissions ? `<td>${r.mission ? `+${pts(r.mission)}` : '·'}</td>` : ''}<td><b>${pts(r.points)}</b></td></tr>`;
       }).join('')}</tbody></table></div></div>`;
   }
 
   function renderPostPanel() {
     const box = $('#postPanel');
+    if (ui.reveal) { morph(box, ''); return; } // votes and next steps wait until the reveal is over
     const owners = S.teams.filter((t) => t.owner);
     let html = '';
     if (S.stage === 'mega' && !S.final) {

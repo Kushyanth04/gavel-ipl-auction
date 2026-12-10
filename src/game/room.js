@@ -1,12 +1,14 @@
-const { TEAMS, TEAM_CODES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, nextBid, fmtLakhs } = require('./constants');
-const { computeAwards } = require('./awards');
+const { TEAMS, TEAM_CODES, FIXED_RULES, DEFAULT_SETTINGS, SETTING_LIMITS, POOL_SIZES, CAMPAIGN, nextBid, fmtLakhs, gapPoints } = require('./constants');
+const quiz = require('./quiz');
+const { computeAwards, fairPrice } = require('./awards');
+const missions = require('./missions');
 const bots = require('./bots');
 const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
-const JUDGE_LIMIT = 150000; // ms before an AI judge run is given up
 const BOT_PACE = Number(process.env.BOT_PACE || 1); // <1 makes bots act faster (tests)
 const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
+const HOST_CLAIM_JUDGING_MS = 10 * 60000; // ...but while the host is away fetching the AI verdict, wait much longer
 
 const MAX_CHAT = 80;
 const MAX_LOG = 400;
@@ -58,6 +60,16 @@ class Room {
     this.points = {};         // team -> points
     this.pointsLog = [];      // [{ label, rows: [{ team, rank, pts, score }] }]
     this.rtmCards = {};       // team -> RTM cards left for the mini auction
+    this.quiz = null;         // guessing game while the verdict is fetched: { qids, picks: { userId: { qid: team } } }
+    this.oracles = {};        // userId -> Oracle badges won in this room
+    // secret missions (one per human team per game) and what each team bought this game
+    this.missions = {};       // team -> mission id
+    this.buys = {};           // team -> [{ id, price, set, bidders, clutch }]
+    this.megaPurseLeft = {};  // team -> purse left when the mega auction ended
+    this.missionsScored = false;
+    this.missionPts = {};     // team -> mission points, carried across games like the room table
+    this.maxSale = 0;         // for the commentator's "record buy"
+    this.commentFlags = {};
     this._rtmTimer = null;
     this._offerSeq = 1;
     this._timer = null;
@@ -296,14 +308,19 @@ class Room {
     m.sockets.delete(socketId);
     if (m.sockets.size === 0) m.offlineSince = Date.now();
     if (userId === this.hostId && m.sockets.size === 0 && !this._hostTimer) {
-      // Hand host over if the host stays offline for 2 minutes
-      this._hostTimer = setTimeout(() => {
+      // Hand host over if the host stays offline for 2 minutes (not while they're fetching the verdict)
+      const check = () => {
         this._hostTimer = null;
         const host = this.members.get(this.hostId);
         if (host && host.sockets.size > 0) return;
+        if (this.status === 'judging' && host && Date.now() - (host.offlineSince || 0) < HOST_CLAIM_JUDGING_MS) {
+          this._hostTimer = setTimeout(check, 30000);
+          return;
+        }
         const next = [...this.members.values()].find((x) => x.sockets.size > 0);
         if (next) this.transferHost(next.userId, true);
-      }, 120000);
+      };
+      this._hostTimer = setTimeout(check, 120000);
     }
     this.touch(false);
   }
@@ -313,6 +330,9 @@ class Room {
     if (userId === this.hostId) throw new GameError('You are already the host.');
     const host = this.members.get(this.hostId);
     const away = host && host.sockets.size === 0 ? Date.now() - (host.offlineSince || 0) : 0;
+    if (host && this.status === 'judging' && host.sockets.size === 0 && away < HOST_CLAIM_JUDGING_MS) {
+      throw new GameError(`${host.name} is getting the AI verdict in another app, so they show as offline. Give them a few minutes.`);
+    }
     if (host && (host.sockets.size > 0 || away < HOST_CLAIM_MS)) throw new GameError(`${host.name} is still the host. You can take over if they're offline for ${HOST_CLAIM_MS / 1000}s.`);
     this.transferHost(me.userId, false, `${me.name} took over as host (${host?.name || 'the host'} went offline).`);
   }
@@ -380,7 +400,8 @@ class Room {
     this.totalInPool = this.queue.length;
     this.status = 'auction';
     for (const t of this.claimedTeams) this.wishlists[t] = this.wishlists[t] || [];
-    this.addChat(null, `Auction started with ${this.queue.length} players. Good luck!`);
+    this.missions = missions.assignMissions(this.humanTeams, this.claimedTeams.length);
+    this.addChat(null, `Auction started with ${this.queue.length} players. Good luck!${Object.keys(this.missions).length ? ' Everyone has a secret mission 🤫' : ''}`);
     this.nextPlayer();
   }
 
@@ -464,7 +485,9 @@ class Room {
     const why = this.canAfford(team, amount, p);
     if (why) throw new GameError(why);
 
-    c.bid = { team, amount, ts: Date.now() };
+    // a bid in the last 2 seconds of the clock (counts for the "clutch" mission)
+    const clutch = c.endsAt - Date.now() <= 2000;
+    c.bid = { team, amount, ts: Date.now(), clutch };
     c.bidCount = (c.bidCount || 0) + 1;
     c.history.unshift({ team, amount, ts: Date.now() });
     if (c.history.length > 30) c.history.length = 30;
@@ -541,54 +564,127 @@ class Room {
     this.sold[c.id] = { team, price, ts: Date.now() };
     store.savePurchase(this.code, c.id, team, price);
     this.log.unshift({ type: 'sold', id: c.id, team, price, ts: Date.now(), bids: c.bidCount || 0, rivals: (c.bidders || []).length, rtm });
+    (this.buys[team] = this.buys[team] || []).push({ id: c.id, price, set: c.set, bidders: [...(c.bidders || [])], clutch: !rtm && c.bid?.team === team && !!c.bid?.clutch });
+    this.commentate(c, team, price);
     this.fx(this, { type: 'sold', id: c.id, team, price });
   }
 
   // ---------- Right to Match (mini auction) ----------
-  // When a player released by team T is about to be sold to someone else, T gets a few seconds
-  // to match the winning bid with an RTM card. No extra raise round.
+  // IPL-style RTM with a final raise. When a player released by team T is about to be sold to
+  // team W, T gets a few seconds to use an RTM card. If T does, W gets one final raise. If W
+  // raises, T must match the new price or let him go. The card is only spent when T gets him.
+  //   c.rtm = { team: T, winner: W, price, step: 'offer' | 'raise' | 'match', endsAt }
   offerRtm(c) {
     if (this.stage !== 'mini') return false;
     const t = this.releasedFrom[c.id]?.team;
-    if (!t || t === c.bid.team || !(this.rtmCards[t] > 0) || !this.claimedTeams.includes(t)) return false;
+    if (!t || t === c.bid.team || !(this.rtmCards[t] > 0) || !this.claimedTeams.includes(t) || this.botOf(t)) return false;
     if (this.canAfford(t, c.bid.amount, this.catalog.get(c.id))) return false;
     c.phase = 'rtm';
-    c.rtm = { team: t, winner: c.bid.team, price: c.bid.amount, endsAt: Date.now() + CAMPAIGN.rtmSecs * 1000 };
-    this.armRtm(CAMPAIGN.rtmSecs * 1000);
+    c.rtm = { team: t, winner: c.bid.team, price: c.bid.amount, step: 'offer' };
+    this.rtmStep('offer');
     this.addChat(null, `${t} can use an RTM card to match ${fmtLakhs(c.bid.amount)} for ${this.catalog.get(c.id).name}.`);
     this.fx(this, { type: 'rtm', id: c.id, team: t });
     this.touch();
     return true;
   }
+  rtmStep(step) {
+    const c = this.current;
+    c.rtm.step = step;
+    c.rtm.endsAt = Date.now() + CAMPAIGN.rtmSecs * 1000;
+    this.armRtm(CAMPAIGN.rtmSecs * 1000);
+    if (step === 'raise') this.botRaise();
+  }
   armRtm(ms) {
     clearTimeout(this._rtmTimer);
     const token = this.current?.token;
+    const step = this.current?.rtm?.step;
     this._rtmTimer = setTimeout(() => {
-      if (this.current && this.current.token === token && this.current.phase === 'rtm') this.finishRtm(false);
+      const c = this.current;
+      if (c && c.token === token && c.phase === 'rtm' && c.rtm.step === step) this.settleRtm(false);
     }, ms);
   }
+  // Out of time (or the host ended the auction): offer -> let go, raise -> no raise, match -> let go
+  settleRtm(quiet) {
+    const c = this.current;
+    if (!c || c.phase !== 'rtm') return;
+    const { step } = c.rtm;
+    if (step === 'raise') this.rtmAward(c.rtm.team, quiet);
+    else this.rtmAward(c.rtm.winner, quiet);
+  }
+  rtmAward(team, quiet = false) {
+    const c = this.current;
+    clearTimeout(this._rtmTimer);
+    this._rtmTimer = null;
+    const r = c.rtm;
+    const name = this.catalog.get(c.id).name;
+    const back = team === r.team;
+    if (back) {
+      this.rtmCards[r.team] = Math.max(0, (this.rtmCards[r.team] || 0) - 1);
+      if (!quiet) this.addChat(null, `RTM! ${r.team} take ${name} back from ${r.winner} for ${fmtLakhs(r.price)}.`);
+    } else if (!quiet) {
+      this.addChat(null, `${r.team} let ${name} go. Sold to ${r.winner} for ${fmtLakhs(r.price)}.`);
+    }
+    c.rtmUsed = back;
+    this.recordSale(c, team, r.price, back);
+    if (!quiet) this.afterLot(c);
+  }
+  // The old team decides: use the card (step offer) or match the final raise (step match)
   rtmDecide(userId, use) {
     const team = this.teamOf(userId);
     const c = this.current;
-    if (!c || c.phase !== 'rtm' || c.rtm.team !== team) throw new GameError('No RTM decision for you right now.');
-    this.finishRtm(!!use);
+    if (!c || c.phase !== 'rtm' || c.rtm.team !== team || !['offer', 'match'].includes(c.rtm.step)) throw new GameError('No RTM decision for you right now.');
+    if (!use) return this.rtmAward(c.rtm.winner);
+    if (c.rtm.step === 'match') return this.rtmAward(team);
+    // card used: the winning bidder gets one final raise, if they can afford one
+    const min = nextBid(c.rtm.price);
+    if (this.canAfford(c.rtm.winner, min, this.catalog.get(c.id))) return this.rtmAward(team);
+    this.addChat(null, `${team} use RTM on ${this.catalog.get(c.id).name}. ${c.rtm.winner} get one final raise.`);
+    this.rtmStep('raise');
+    this.touch();
   }
-  finishRtm(use, quiet = false) {
+  // The winning bidder's final raise (amount) or no raise (null)
+  rtmRaise(userId, amount) {
+    const team = this.teamOf(userId);
     const c = this.current;
-    if (!c || c.phase !== 'rtm') return;
-    clearTimeout(this._rtmTimer);
-    this._rtmTimer = null;
-    const { team, winner, price } = c.rtm;
-    const name = this.catalog.get(c.id).name;
-    if (use) {
-      this.rtmCards[team] = Math.max(0, (this.rtmCards[team] || 0) - 1);
-      this.addChat(null, `RTM! ${team} match ${fmtLakhs(price)} and take ${name} back from ${winner}.`);
-    } else if (!quiet) {
-      this.addChat(null, `${team} let ${name} go. Sold to ${winner}.`);
+    if (!c || c.phase !== 'rtm' || c.rtm.winner !== team || c.rtm.step !== 'raise') throw new GameError('No final raise for you right now.');
+    if (amount == null) {
+      this.addChat(null, `${team} don't raise.`);
+      return this.rtmAward(c.rtm.team);
     }
-    c.rtmUsed = !!use;
-    this.recordSale(c, use ? team : winner, price, !!use);
-    if (!quiet) this.afterLot(c);
+    amount = Math.round(Number(amount));
+    const min = nextBid(c.rtm.price);
+    if (!Number.isFinite(amount) || amount < min) throw new GameError(`The final raise has to be at least ${fmtLakhs(min)}.`);
+    if (amount % 5 !== 0) throw new GameError('Raises go in steps of ₹5 L.');
+    if (amount > c.rtm.price + 1000) throw new GameError('That raise is too big (max +₹10 Cr).');
+    const why = this.canAfford(team, amount, this.catalog.get(c.id));
+    if (why) throw new GameError(why);
+    c.rtm.price = amount;
+    c.rtm.raised = true;
+    this.fx(this, { type: 'bid', team, amount });
+    if (this.canAfford(c.rtm.team, amount, this.catalog.get(c.id))) {
+      this.addChat(null, `${team} raise to ${fmtLakhs(amount)}. ${c.rtm.team} can't afford to match.`);
+      return this.rtmAward(team);
+    }
+    this.addChat(null, `${team} raise to ${fmtLakhs(amount)}. ${c.rtm.team}: match it or let him go.`);
+    this.rtmStep('match');
+    this.touch();
+  }
+  // A bot holding the winning bid raises if the player is still worth more to it
+  botRaise() {
+    const c = this.current;
+    const m = this.botOf(c.rtm.winner);
+    if (!m) return;
+    const token = c.token;
+    setTimeout(() => {
+      const cur = this.current;
+      if (!cur || cur.token !== token || cur.phase !== 'rtm' || cur.rtm.step !== 'raise') return;
+      const max = cur.botMax?.[m.team] || 0;
+      const min = nextBid(cur.rtm.price);
+      const target = Math.min(max, Math.round((cur.rtm.price * 1.12) / 5) * 5, cur.rtm.price + 1000);
+      try {
+        this.rtmRaise(m.userId, max >= min && !this.canAfford(m.team, Math.max(min, target), this.catalog.get(cur.id)) ? Math.max(min, target) : null);
+      } catch { /* moved on */ }
+    }, BOT_PACE * (1200 + Math.random() * 1500));
   }
 
   toggleWish(userId, playerId) {
@@ -649,10 +745,7 @@ class Room {
     const c = this.current;
     if (c && c.phase === 'rtm') {
       // RTM clock keeps running through a pause; re-arm it after a server restart
-      if (!this._rtmTimer) {
-        c.rtm.endsAt = Date.now() + CAMPAIGN.rtmSecs * 1000;
-        this.armRtm(CAMPAIGN.rtmSecs * 1000);
-      }
+      if (!this._rtmTimer) this.rtmStep(c.rtm.step || 'offer');
       if (wasPaused) this.addChat(null, 'Auction resumed.');
       this.touch();
       return;
@@ -747,11 +840,12 @@ class Room {
     clearTimeout(this._gapTimer);
     const c = this.current;
     if (c && c.phase === 'bidding' && c.bid) this.recordSale(c, c.bid.team, c.bid.amount);
-    else if (c && c.phase === 'rtm') this.finishRtm(false, true);
+    else if (c && c.phase === 'rtm') this.settleRtm(true);
     this.current = null;
     this.paused = false;
     this.held = null;
     this.queue = [];
+    if (this.stage === 'mega') for (const t of this.claimedTeams) this.megaPurseLeft[t] = this.teamStats(t).purseLeft;
     this.status = 'building';
     for (const t of this.claimedTeams) {
       const squad = this.squadPlayers(t);
@@ -799,6 +893,7 @@ class Room {
       this.final = true;
       this.history.unshift({ gameNo: this.gameNo, winner: this.result?.winner, ts: Date.now() });
       this.addChat(null, `No trade window (${yes} yes, ${no} no). Mega auction result is final.`);
+      this.scoreMissions();
     }
     this.touch();
   }
@@ -986,6 +1081,8 @@ class Room {
       rtmCards: {}, clockMarks: [], status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
+      quiz: null, judgeStatus: null, _lineupsBefore: null,
+      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {},
     });
     store.clearPurchases(this.code);
     this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
@@ -1048,74 +1145,66 @@ class Room {
       return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t) };
     });
   }
-  // Host copies this prompt into their own Claude / ChatGPT app (no API credits needed)
-  judgePrompt(userId, buildPrompt) {
+  // ---------- judging ----------
+  // The host opens judging: every XI locks, the room gets a verdict code and a guessing game,
+  // and the host fetches the verdict from their own ChatGPT / Claude (or uses the built-in scorer).
+  startJudging(userId) {
     this.requireHost(userId);
     if (this.status !== 'building') throw new GameError('Judging starts after team building.');
-    // only builds the prompt: XIs stay editable until a verdict is actually pasted back
-    const entries = this.buildJudgeEntries({ lock: false });
-    return buildPrompt(entries, this.settings);
-  }
-  // Host pastes the chatbot's reply back; parsed exactly like an API answer
-  judgeManual(userId, text, parseReply) {
-    this.requireHost(userId);
-    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
+    this._lineupsBefore = JSON.parse(JSON.stringify(this.lineups)); // put back if judging is cancelled
     const entries = this.buildJudgeEntries();
-    let result;
-    try {
-      result = parseReply(String(text || ''), entries);
-    } catch {
-      throw new GameError("Couldn't read that reply. Copy the whole answer (it should start with { and end with }) and paste it again.");
-    }
-    this.applyResult(result, 'manual');
-  }
-  // AI judging shows live progress, can be stopped by the host, and gives up on its own after
-  // JUDGE_LIMIT so the room never gets stuck on the deliberating screen.
-  async judge(userId, judgeFn, label = 'ai') {
-    this.requireHost(userId);
-    if (this.status !== 'building') throw new GameError('Judging starts after team building.');
-    const lineupsBefore = JSON.parse(JSON.stringify(this.lineups));
-    const entries = this.buildJudgeEntries();
-    this._lineupsBefore = lineupsBefore; // put back if the run is stopped, so nobody's XI stays auto-locked
-    const token = (this._judgeToken = (this._judgeToken || 0) + 1);
-    const abort = new AbortController();
-    this._judgeAbort = abort;
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const code = `GAV-${Array.from({ length: 4 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}`;
     this.status = 'judging';
     this.judgeError = null;
-    this.judgeStatus = { kind: label, startedAt: Date.now(), limit: JUDGE_LIMIT, phase: 'starting', msg: 'Packing up every XI for the judge…' };
+    this.judgeStatus = { kind: 'paste', code, startedAt: Date.now() };
+    this.quiz = entries.length >= 2 ? { qids: quiz.drawQuestions(entries.length), picks: {} } : null;
+    this.addChat(null, `${this.members.get(this.hostId)?.name || 'The host'} is getting the verdict. XIs are locked. Make your guesses!`);
+    this.fx(this, { type: 'judging' });
     this.touch();
-    clearTimeout(this._judgeTimer);
-    this._judgeTimer = setTimeout(() => {
-      if (this._judgeToken !== token || this.status !== 'judging') return;
-      this.stopJudging('The AI judge took too long, so it was stopped. Try again, paste the prompt into your own Claude / ChatGPT, or use the quick built-in judge.');
-    }, JUDGE_LIMIT);
-    const onProgress = (p) => {
-      if (this._judgeToken !== token || this.status !== 'judging') return;
-      this.judgeStatus = { ...this.judgeStatus, ...p };
-      this.touch(false);
-    };
+  }
+  // The prompt the host copies into their AI app
+  judgePrompt(userId, buildPrompt) {
+    this.requireHost(userId);
+    if (this.status !== 'judging') throw new GameError('Start judging first.');
+    return buildPrompt(this.buildJudgeEntries({ lock: false }), this.judgeStatus?.code);
+  }
+  // Host pastes the AI's whole answer back
+  judgeManual(userId, text, parseReply) {
+    this.requireHost(userId);
+    if (this.status !== 'judging') throw new GameError('Start judging first.');
+    text = String(text || '');
+    const entries = this.buildJudgeEntries({ lock: false });
+    let result;
     try {
-      const { result, judge } = await judgeFn(entries, this.settings, { onProgress, signal: abort.signal });
-      if (this._judgeToken !== token || this.status !== 'judging') return; // stopped meanwhile
-      clearTimeout(this._judgeTimer);
-      this.judgeStatus = null;
-      this._lineupsBefore = null;
-      this.applyResult(result, judge);
+      result = parseReply(text, entries, this.judgeStatus?.code);
     } catch (e) {
-      if (this._judgeToken !== token || this.status !== 'judging') return;
-      clearTimeout(this._judgeTimer);
-      this.judgeError = String(e.message || e);
-      this.judgeStatus = null;
-      this.restoreLineups();
-      this.status = 'building';
-      this.touch();
+      throw new GameError(e.message);
     }
+    result.raw = text.slice(0, 40000);
+    this.applyResult(result, 'manual');
+  }
+  // Instant backup: the built-in scorer
+  judgeBuiltin(userId, heuristicJudge) {
+    this.requireHost(userId);
+    if (this.status === 'building') this.startJudging(userId);
+    if (this.status !== 'judging') throw new GameError('Judging starts after team building.');
+    this.applyResult(heuristicJudge(this.buildJudgeEntries({ lock: false })), 'offline');
+  }
+  guess(userId, qid, team) {
+    if (this.status !== 'judging' || !this.quiz) throw new GameError('Guesses are closed.');
+    const m = this.memberOf(userId);
+    if (m.bot) throw new GameError('Bots do not guess.');
+    if (!this.quiz.qids.includes(qid)) throw new GameError('Unknown question.');
+    if (team !== null && !this.lineups[team]) throw new GameError('That team is not in the verdict.');
+    const mine = (this.quiz.picks[userId] = this.quiz.picks[userId] || {});
+    if (team === null) delete mine[qid];
+    else mine[qid] = team;
+    this.touch();
   }
   stopJudging(reason) {
-    this._judgeToken = (this._judgeToken || 0) + 1;
-    this._judgeAbort?.abort();
-    clearTimeout(this._judgeTimer);
     this.judgeStatus = null;
+    this.quiz = null;
     this.restoreLineups();
     this.status = 'building';
     this.judgeError = reason || null;
@@ -1127,42 +1216,123 @@ class Room {
   }
   cancelJudge(userId) {
     this.requireHost(userId);
-    if (this.status !== 'judging') throw new GameError('The judge is not running.');
+    if (this.status !== 'judging') throw new GameError('Judging is not open.');
     this.stopJudging(null);
-    this.addChat(null, 'Host stopped the AI judge.');
+    this.addChat(null, 'Host cancelled judging. XIs are open again.');
   }
   applyResult(result, judge) {
     this.judgeError = null;
     const ownerOf = (t) => [...this.members.values()].find((m) => m.team === t)?.name;
     const awards = computeAwards({ catalog: this.catalog, sold: this.sold, log: this.log, lineups: this.lineups, result, ownerOf });
     this.result = { ...result, awards, judge, ts: Date.now(), stage: this.stage, gameNo: this.gameNo, lineups: JSON.parse(JSON.stringify(this.lineups)) };
+    if (this.quiz) {
+      const names = Object.fromEntries([...this.members.values()].map((m) => [m.userId, m.name]));
+      this.result.quiz = quiz.scoreQuiz(this.quiz, this.result, names);
+      for (const uid of this.result.quiz.oracles) this.oracles[uid] = (this.oracles[uid] || 0) + 1;
+    }
+    this.quiz = null;
+    this.judgeStatus = null;
+    this._lineupsBefore = null;
+    this.result.rivalries = this.rivalries();
     this.addPoints(this.result);
     store.saveResult(this.code, this.gameNo, this.stage, judge, this.result);
     this.status = 'results';
     this.votes = {};
     if (this.stage === 'mega') this.megaResult = this.result;
     else this.final = true;
+    if (this.final) this.scoreMissions();
     if (this.final) this.history.unshift({ gameNo: this.gameNo, winner: this.result.winner, ts: Date.now() });
     this.fx(this, { type: 'results' });
     this.touch();
   }
-  // Campaign points: every verdict hands out 10 / 7 / 5 / 4 / 3 / 2 / 1 by rank
+  // Room points: the top team in each verdict gets 10, everyone else loses 1 per 3 judge
+  // points behind (never below 1), so close finishes stay close and blowouts show
   addPoints(result) {
-    const scored = new Set((result.teams || []).map((t) => t.team));
-    const order = [...(result.ranking || []).filter((t) => scored.has(t))];
-    for (const t of [...(result.teams || [])].sort((a, b) => b.score - a.score)) if (!order.includes(t.team)) order.push(t.team);
-    const rows = order.map((team, i) => {
-      const pts = CAMPAIGN.points[i] || 0;
-      this.points[team] = (this.points[team] || 0) + pts;
-      return { team, rank: i + 1, pts, score: result.teams.find((t) => t.team === team)?.score ?? null };
+    const teams = [...(result.teams || [])].sort((a, b) => b.score - a.score);
+    const top = teams[0]?.score ?? 0;
+    const rows = teams.map((t, i) => {
+      const pts = gapPoints(t.score, top);
+      this.points[t.team] = (this.points[t.team] || 0) + pts;
+      return { team: t.team, rank: i + 1, pts, score: t.score };
     });
     this.pointsLog.push({ label: `G${this.gameNo} ${this.stage === 'mini' ? 'final' : 'mega'}`, gameNo: this.gameNo, stage: this.stage, rows });
+  }
+  // ---------- secret missions, rivalries, commentator ----------
+  missionCtx(team) {
+    const buys = (this.buys[team] || []).map((b) => ({ ...b, p: this.catalog.get(b.id), basePrice: this.catalog.get(b.id)?.basePrice }));
+    return { team, buys, megaPurseLeft: this.megaPurseLeft[team], purseLeft: this.teamStats(team).purseLeft };
+  }
+  missionFor(team) {
+    const id = this.missions[team];
+    return id ? missions.checkMission(id, this.missionCtx(team)) : null;
+  }
+  // Once the game is final: completed missions add their points to the room table
+  scoreMissions() {
+    if (this.missionsScored || !this.result) return;
+    this.missionsScored = true;
+    const ownerOf = (t) => [...this.members.values()].find((m) => m.team === t && !m.bot)?.name || t;
+    const list = Object.keys(this.missions).map((team) => {
+      const m = this.missionFor(team);
+      if (m.done) {
+        this.points[team] = (this.points[team] || 0) + CAMPAIGN.missionPoints;
+        this.missionPts[team] = (this.missionPts[team] || 0) + CAMPAIGN.missionPoints;
+      }
+      return { team, owner: ownerOf(team), text: m.text, done: m.done, progress: m.progress, pts: m.done ? CAMPAIGN.missionPoints : 0 };
+    });
+    this.result.missions = list;
+    if (list.length) this.addChat(null, `Secret missions revealed: ${list.filter((x) => x.done).length} of ${list.length} completed.`);
+  }
+  // Who beat whom in bidding wars this game: [{ a, b, aWins, bWins }] for the hottest pairs
+  rivalries() {
+    const wins = {};
+    for (const [team, list] of Object.entries(this.buys)) {
+      for (const b of list) {
+        if (!b.bidders.includes(team) || b.bidders.length < 2) continue;
+        for (const other of b.bidders) if (other !== team) wins[`${team}>${other}`] = (wins[`${team}>${other}`] || 0) + 1;
+      }
+    }
+    const pairs = {};
+    for (const [k, n] of Object.entries(wins)) {
+      const [w, l] = k.split('>');
+      const key = [w, l].sort().join('|');
+      const p = (pairs[key] = pairs[key] || { a: [w, l].sort()[0], b: [w, l].sort()[1], aWins: 0, bWins: 0 });
+      if (w === p.a) p.aWins += n; else p.bWins += n;
+    }
+    return Object.values(pairs).filter((p) => p.aWins + p.bWins >= 2)
+      .map((p) => (p.bWins > p.aWins ? { a: p.b, b: p.a, aWins: p.bWins, bWins: p.aWins } : p))
+      .sort((x, y) => y.aWins + y.bWins - (x.aWins + x.bWins)).slice(0, 3);
+  }
+  // One line in chat for a big moment: record buy, bidding war, steal, or a team running dry
+  commentate(c, team, price) {
+    const p = this.catalog.get(c.id);
+    const say = (t) => this.addChat(null, `🎙️ ${t}`);
+    const record = price >= 1000 && price > this.maxSale;
+    this.maxSale = Math.max(this.maxSale, price);
+    const f = this.commentFlags;
+    f.sales = (f.sales || 0) + 1;
+    if (record) return say(`Record buy of the night: ${fmtLakhs(price)} for ${p.name} (${team}).`);
+    // wars and steals: at most one line every 4 sales so chat doesn't fill up
+    const quiet = f.sales - (f.lastLine || -99) < 4;
+    if (!quiet && (c.bidders || []).length >= 3 && (c.bidCount || 0) >= 8) {
+      f.lastLine = f.sales;
+      return say(`What a fight: ${c.bidders.length} teams, ${c.bidCount} bids. ${team} win ${p.name} at ${fmtLakhs(price)}.`);
+    }
+    if (!quiet && p.rating >= 82 && price <= fairPrice(p.rating) * 0.25) {
+      f.lastLine = f.sales;
+      return say(`Steal! ${p.name} to ${team} for just ${fmtLakhs(price)}.`);
+    }
+    const st = this.teamStats(team);
+    const slots = this.settings.minSquad - st.count;
+    if (st.purseLeft < 300 && slots >= 4 && !this.commentFlags[`dry:${team}`]) {
+      this.commentFlags[`dry:${team}`] = true;
+      return say(`${team} down to ${fmtLakhs(st.purseLeft)} with ${slots} slots left to fill 😬`);
+    }
   }
   standings() {
     const teams = new Set([...Object.keys(this.points), ...this.claimedTeams]);
     const last = this.pointsLog[this.pointsLog.length - 1];
     const lastRank = (t) => last?.rows.find((r) => r.team === t)?.rank ?? 99;
-    return [...teams].map((team) => ({ team, points: this.points[team] || 0 }))
+    return [...teams].map((team) => ({ team, points: this.points[team] || 0, mission: this.missionPts[team] ?? null }))
       .sort((a, b) => b.points - a.points || lastRank(a.team) - lastRank(b.team));
   }
 
@@ -1199,13 +1369,15 @@ class Room {
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
+      quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
+      missionsScored: this.missionsScored, missionPts: this.missionPts, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
   }
   static fromJSON(code, hostId, data, catalog, emit) {
     const r = new Room({ code, hostId, catalog, emit });
     Object.assign(r, {
-      status: data.status, settings: { ...DEFAULT_SETTINGS, ...data.settings }, queue: data.queue || [],
+      status: data.status, settings: { ...DEFAULT_SETTINGS, ...data.settings, ...FIXED_RULES }, queue: data.queue || [],
       totalInPool: data.totalInPool || 0, current: data.current, sold: data.sold || {}, unsold: data.unsold || [],
       wishlists: data.wishlists || {}, done: data.done || {}, held: data.held || null, round: data.round || 'main',
       log: data.log || [], chat: data.chat || [], lineups: data.lineups || {}, result: data.result || null,
@@ -1215,9 +1387,13 @@ class Room {
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
+      quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
+      megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {},
+      maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
     });
     for (const m of data.members || []) r.members.set(m.userId, { ...m, sockets: new Set() });
-    if (r.status === 'judging') r.status = 'building';
+    // judging survives a restart (the host is pasting an answer, nothing runs on the server)
+    if (r.status === 'judging' && !r.judgeStatus) r.status = 'building';
     if (r.status === 'auction') {
       // Come back paused after a server restart; the host resumes.
       r.paused = true;
@@ -1286,6 +1462,16 @@ class Room {
       result: this.status === 'results' ? this.result : null,
       judgeError: this.judgeError,
       judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,
+      quiz: this.status === 'judging' && this.quiz ? {
+        questions: this.quiz.qids.map((id) => ({ id, text: quiz.QUESTIONS.find((q) => q.id === id)?.text || id })),
+        teams: Object.keys(this.lineups).filter((t) => this.lineups[t]?.submitted),
+        mine: this.quiz.picks[userId] || {},
+        guessed: Object.values(this.quiz.picks).filter((p) => Object.keys(p).length >= this.quiz.qids.length).length,
+        players: [...this.members.values()].filter((m) => !m.bot && (m.sockets.size > 0 || m.team)).length,
+      } : null,
+      oracles: this.oracles,
+      myMission: myTeam && this.missions[myTeam] && !this.missionsScored ? this.missionFor(myTeam) : null,
+      missionPoints: CAMPAIGN.missionPoints,
       clockMarks: this.clockMarks,
       hostOfflineSince: (() => { const h = this.members.get(this.hostId); return h && h.sockets.size === 0 ? h.offlineSince || null : null; })(),
       // XIs everyone can see once submitted (while others build, and while the judge works)
@@ -1353,7 +1539,6 @@ class Room {
     clearTimeout(this._saveTimer);
     clearTimeout(this._hostTimer);
     clearTimeout(this._rtmTimer);
-    clearTimeout(this._judgeTimer);
     this.clearBotTimers();
   }
 }
