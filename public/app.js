@@ -570,7 +570,7 @@
     const freeTeams = S.teams.filter((t) => !t.owner).length;
     morph($('#botArea'), S.me.isHost ? `<div class="bot-box"><div class="row"><b>Computer owners</b><span class="spacer"></span>
         <button class="btn sm" id="addBot" ${nBots >= (S.maxBots || 4) || !freeTeams ? 'disabled' : ''}>🤖 Add a bot</button></div>
-        <p class="small muted" style="margin:6px 0 0">Bots bid on their own with a secret style (revealed at the results), drop out when you outbid their limit, and pass fast on players they don't want. Up to ${S.maxBots || 4}.</p></div>`
+        <p class="small muted" style="margin:6px 0 0">Bots bid on their own with a secret style (revealed at the results), drop out when you outbid their limit, and pass fast on players they don't want. Up to ${S.maxBots || 4}. ${S.teams.filter((t) => t.owner && !t.owner.bot).length <= 4 ? 'With 4 or fewer people, one joins automatically at the start if you don\'t add any.' : 'With 5 or more people, the room votes on one at the start if you don\'t add any.'}</p></div>`
       : nBots ? `<p class="small muted" style="margin-top:10px">🤖 ${nBots} bot${nBots === 1 ? '' : 's'} playing. Their bidding styles stay secret until the results.</p>` : '');
     $('#addBot') && ($('#addBot').onclick = () => call('host:addBot'));
     $('#members').onclick = (e) => {
@@ -942,7 +942,8 @@
       if (bv) {
         const canVote = S.me.team && S.teams.find((t) => t.code === S.me.team)?.owner && !S.teams.find((t) => t.code === S.me.team)?.owner?.bot;
         html = `<div class="held bot-vote"><div style="font-size:44px">🤖</div><h2>Add a computer owner?</h2>
-          <p class="muted">It takes a free franchise and bids on its own with a secret style, revealed at the results. Majority wins, a tie means no bot.</p>
+          <p class="bv-pitch">Whatever the number of teams, a bot keeps the bidding competitive, and its secret style makes every auction play out differently.</p>
+          <p class="muted">It takes a free franchise and bids on its own. Its style is revealed at the results. Majority wins, a tie means no bot.</p>
           ${canVote ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn ${bv.mine === true ? 'green' : ''}" data-bv="1">👍 Yes, add a bot</button><button class="btn ${bv.mine === false ? 'red' : ''}" data-bv="0">👎 No bot</button></div>` : ''}
           <p class="small muted" style="margin-top:12px">${bv.yes} yes · ${bv.no} no · ${bv.total - bv.yes - bv.no} still voting · <span id="bvTime" data-live></span></p>
           ${S.me.isHost ? '<button class="btn sm" id="bvClose" style="margin-top:6px">Close vote now</button>' : ''}</div>`;

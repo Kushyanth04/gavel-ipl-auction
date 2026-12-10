@@ -415,7 +415,7 @@ class Room {
       } else {
         this.botVote = { endsAt: Date.now() + BOT_VOTE_MS, votes: {} };
         this._botVoteTimer = setTimeout(() => this.finishBotVote(), BOT_VOTE_MS);
-        this.addChat(null, 'Quick vote before the first player: add a computer owner? Majority wins.');
+        this.addChat(null, 'Quick vote before the first player: add a computer owner? A bot keeps the bidding competitive and its secret style makes every auction different. Majority wins.');
         this.fx(this, { type: 'player' });
         this.touch();
         return;

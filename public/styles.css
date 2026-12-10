@@ -579,3 +579,4 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .mis-res { font-weight: 800; font-size: 16px; white-space: nowrap; }
 .rival-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .rival-row:last-child { border-bottom: 0; }
+.bv-pitch { font-size: 16px; font-weight: 600; max-width: 460px; margin: 8px auto; }
