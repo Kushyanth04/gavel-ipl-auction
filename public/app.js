@@ -165,6 +165,8 @@
     render();
     if (S.status !== 'auction') ui.misShown = false;
     else if (S.myMission && !ui.misShown) { ui.misShown = true; setTimeout(missionIntro, 400); }
+    // never let the mission pop-up cover a live player
+    if (S.current && $('.mission-modal')) $('#modal-root').innerHTML = '';
     renderVoice();
     renderReactBar();
     renderSeatBanner();
@@ -913,7 +915,7 @@
   }
   function missionIntro() {
     const m = S.myMission;
-    if (!m || S.status !== 'auction') return;
+    if (!m || S.status !== 'auction' || S.current || S.startsAt) { ui.misShown = false; return; } // the countdown card shows it; once bidding starts it lives in the 🤫 strip
     const key = `gavel_mis_${S.code}_${S.gameNo}`;
     try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { /* private mode */ }
     if ($('#modal-root').innerHTML) { ui.misShown = false; try { localStorage.removeItem(key); } catch { /* */ } return; } // another dialog is open, try on the next update
@@ -924,6 +926,12 @@
     $('#misOk').onclick = () => { root.innerHTML = ''; };
   }
 
+  function tickStartIn() {
+    const el = $('#startIn');
+    if (!el || !S?.startsAt) return;
+    el.textContent = `${Math.max(0, Math.ceil((S.startsAt - (Date.now() + clockOffset)) / 1000))}s`;
+  }
+  setInterval(tickStartIn, 250);
   function tickBotVote() {
     const el = $('#bvTime');
     if (!el || !S?.botVote) return;
@@ -951,6 +959,16 @@
         st.querySelectorAll('[data-bv]').forEach((b) => (b.onclick = () => call('botvote', { yes: b.dataset.bv === '1' })));
         $('#bvClose') && ($('#bvClose').onclick = () => call('host:closeBotVote'));
         tickBotVote();
+        return;
+      }
+      if (S.startsAt) {
+        html = `<div class="held start-count"><div style="font-size:44px">🤫</div><h2>First player in <span id="startIn" data-live></span></h2>
+          <p class="muted">${S.myMission ? 'Read your secret mission now so you don\'t miss a bid.' : 'Owners are reading their secret missions.'}</p>
+          ${S.myMission ? `<div class="mission-preview"><b>${esc(S.myMission.text)}</b><div class="small muted">+${S.missionPoints || 2} room points if you pull it off. Nobody else can see this.</div></div>` : ''}
+          ${S.me.isHost ? '<button class="btn gold" id="startNow" style="margin-top:12px">Start now</button>' : ''}</div>`;
+        morph(st, html);
+        $('#startNow') && ($('#startNow').onclick = () => call('host:startNow'));
+        tickStartIn();
         return;
       }
       if (S.held === 'allDone') {

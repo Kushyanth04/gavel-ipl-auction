@@ -132,6 +132,10 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 **RTM final raise (IPL style):** if someone buys a player you released, you get 10 seconds to use an RTM card. If you do, the winning bidder gets one final raise. Raise, and you must match the new price or let him go (you keep the card). No raise, and he's yours at the original price.
 
+## Secret missions
+
+Every human owner gets one random mission per game (buy 2 uncapped players under ₹50 L each, sign a keeper for ₹10 Cr+, win a player in the last 2 seconds...), checked automatically from what they buy. The auction opens with a 10-second "First player in..." card showing your mission, so nobody misses the first bid (the host can tap Start now). After that it sits in a 🤫 strip above the bid bar: tap to peek for a few seconds. Missions are revealed at the end, and a completed one adds +2 to the room table.
+
 ## Computer owners (bots)
 
 **Small rooms always get one:** if 4 or fewer people own teams and there's no bot when the host starts the auction, one joins automatically to keep prices honest. With 5 to 9 human teams, everyone gets a 15-second vote before the first player ("Add a computer owner?"); majority wins, a tie means no bot, and the host can close the vote early. A full 10-team room skips it, and so does any room where the host already added a bot.

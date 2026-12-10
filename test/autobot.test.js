@@ -4,6 +4,7 @@ const os = require('node:os');
 process.env.PORT = '4044';
 process.env.DB_PATH = path.join(os.tmpdir(), `autobot-${Date.now()}.db`);
 process.env.BOT_VOTE_MS = '1500';
+process.env.MISSION_READ_MS = '0'; // no countdown before the first player in tests
 const { server, rooms } = require('../src/server');
 const { io } = require('socket.io-client');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -92,6 +93,22 @@ const bots = (r) => [...r.members.values()].filter((m) => m.bot);
     await ps[0].call('auction:start'); await sleep(200);
     assert(!r.botVote && bots(r).length === 0 && r.current, 'full room: no vote');
     ps.forEach((p) => p.s.close());
+  }
+  // mission countdown: the first player waits until everyone has read their mission
+  {
+    process.env.MISSION_READ_MS = '1200';
+    const { ps, r } = await room(2);
+    await ps[0].call('auction:start'); await sleep(200);
+    assert(ps[1].state.startsAt && !r.current && ps[1].state.myMission, 'countdown before the first player');
+    await sleep(1300);
+    assert(!r.startsAt && r.current, 'first player after the countdown');
+    process.env.MISSION_READ_MS = '60000';
+    const b = await room(2);
+    await b.ps[0].call('auction:start'); await sleep(200);
+    assert(!(await b.ps[1].call('host:startNow')).ok, 'only host skips the countdown');
+    assert((await b.ps[0].call('host:startNow')).ok && b.r.current, 'host starts now');
+    console.log('mission countdown ok');
+    [...ps, ...b.ps].forEach((p) => p.s.close());
   }
   console.log('AUTOBOT OK');
   process.exit(0);

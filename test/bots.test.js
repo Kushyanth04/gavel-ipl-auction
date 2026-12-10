@@ -5,6 +5,7 @@ const os = require('node:os');
 process.env.PORT = process.env.PORT || '4033';
 process.env.DB_PATH = path.join(os.tmpdir(), `bots-${Date.now()}.db`);
 process.env.BOT_PACE = process.env.BOT_PACE || '0.3';
+process.env.MISSION_READ_MS = '0'; // no countdown before the first player in tests
 const { server, rooms } = require('../src/server');
 const { io } = require('socket.io-client');
 const { PLAYERS } = require('../src/data/players');

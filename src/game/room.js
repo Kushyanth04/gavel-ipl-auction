@@ -427,7 +427,26 @@ class Room {
     for (const t of this.claimedTeams) this.wishlists[t] = this.wishlists[t] || [];
     this.missions = missions.assignMissions(this.humanTeams, this.claimedTeams.length);
     this.addChat(null, `Auction started with ${this.queue.length} players. Good luck!${Object.keys(this.missions).length ? ' Everyone has a secret mission 🤫' : ''}`);
+    // a short countdown so nobody misses the first player while reading their mission
+    const readMs = Number(process.env.MISSION_READ_MS ?? 10000); // time to read your secret mission
+    if (Object.keys(this.missions).length && readMs > 0) {
+      this.startsAt = Date.now() + readMs;
+      this._startTimer = setTimeout(() => this.firstPlayer(), readMs);
+      this.touch();
+      return;
+    }
     this.nextPlayer();
+  }
+  firstPlayer() {
+    if (!this.startsAt) return;
+    clearTimeout(this._startTimer);
+    this.startsAt = null;
+    this.nextPlayer();
+  }
+  startNow(userId) {
+    this.requireHost(userId);
+    if (!this.startsAt) throw new GameError('The auction is already running.');
+    this.firstPlayer();
   }
   // ---------- bot vote (5-9 human teams, before the first player) ----------
   voteBot(userId, yes) {
@@ -786,6 +805,7 @@ class Room {
     const wasPaused = this.paused;
     this.paused = false;
     if (this.botVote) return this.finishBotVote(); // vote interrupted by a server restart
+    if (this.startsAt) return this.firstPlayer();
     if (this.held === 'allDone') {
       // "Keep going": everyone is back in the bidding until they tap I'm done again
       this.done = {};
@@ -1134,7 +1154,7 @@ class Room {
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
       quiz: null, judgeStatus: null, _lineupsBefore: null,
-      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null,
+      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null, startsAt: null,
     });
     store.clearPurchases(this.code);
     this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
@@ -1421,7 +1441,7 @@ class Room {
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
-      botVote: this.botVote || null, quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
+      botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
       missionsScored: this.missionsScored, missionPts: this.missionPts, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
@@ -1439,7 +1459,7 @@ class Room {
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
-      botVote: data.botVote || null, quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
+      botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
       megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {},
       maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
     });
@@ -1522,6 +1542,7 @@ class Room {
         players: [...this.members.values()].filter((m) => !m.bot && (m.sockets.size > 0 || m.team)).length,
       } : null,
       oracles: this.oracles,
+      startsAt: this.status === 'auction' ? this.startsAt || null : null,
       botVote: this.botVote ? {
         endsAt: this.botVote.endsAt,
         yes: Object.values(this.botVote.votes).filter(Boolean).length,
@@ -1599,6 +1620,7 @@ class Room {
     clearTimeout(this._hostTimer);
     clearTimeout(this._rtmTimer);
     clearTimeout(this._botVoteTimer);
+    clearTimeout(this._startTimer);
     this.clearBotTimers();
   }
 }
