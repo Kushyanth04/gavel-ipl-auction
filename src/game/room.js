@@ -65,6 +65,7 @@ class Room {
     this.rtmCards = {};       // team -> RTM cards left for the mini auction
     this.quiz = null;         // guessing game while the verdict is fetched: { qids, picks: { userId: { qid: team } } }
     this.oracles = {};        // userId -> Oracle badges won in this room
+    this.trophies = {};       // userId -> games won (game champion) in this room
     // secret missions (one per human team per game) and what each team bought this game
     this.missions = {};       // team -> mission id
     this.buys = {};           // team -> [{ id, price, set, bidders, clutch }]
@@ -1452,6 +1453,18 @@ class Room {
     });
     this.result.missions = list;
     if (list.length) this.addChat(null, `Secret missions revealed: ${list.filter((x) => x.done).length} of ${list.length} completed.`);
+    // game champion(s): most points this game. A trophy for the owner (ties share it).
+    const tot = this.gameTotals();
+    const top = tot[0]?.points;
+    const champs = tot.filter((x) => x.points === top);
+    const names = [];
+    for (const c of champs) {
+      const m = [...this.members.values()].find((x) => x.team === c.team);
+      if (!m) continue;
+      this.trophies[m.userId] = (this.trophies[m.userId] || 0) + 1;
+      names.push(`${m.name} (${c.team})`);
+    }
+    if (names.length) this.addChat(null, `🏆 Game ${this.gameNo} champion${names.length > 1 ? 's' : ''}: ${names.join(', ')} with ${top} points.`);
   }
   // Who beat whom in bidding wars this game: [{ a, b, aWins, bWins }] for the hottest pairs
   rivalries() {
@@ -1547,7 +1560,7 @@ class Room {
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
-      botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
+      botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, trophies: this.trophies, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
       missionsScored: this.missionsScored, missionPts: this.missionPts, oraclePts: this.oraclePts, gameBonus: this.gameBonus, skipVote: this.skipVote || null, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
@@ -1565,7 +1578,7 @@ class Room {
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
-      botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
+      botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, trophies: data.trophies || {}, missions: data.missions || {}, buys: data.buys || {},
       megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {}, oraclePts: data.oraclePts || {},
       gameBonus: data.gameBonus || { mission: {}, oracle: {} }, skipVote: data.skipVote || null,
       maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
@@ -1650,6 +1663,7 @@ class Room {
         players: [...this.members.values()].filter((m) => !m.bot && (m.sockets.size > 0 || m.team)).length,
       } : null,
       oracles: this.oracles,
+      trophies: this.trophies,
       gameTotals: this.status === 'results' ? this.gameTotals() : null,
       miniStartsAt: this.status === 'trading' ? this.miniStartsAt || null : null,
       skipVote: this.status === 'auction' && this.current ? {

@@ -1808,7 +1808,8 @@
       ${rows.map((r, i) => {
         const team = S.teams.find((t) => t.code === r.team);
         const orc = team?.owner && S.oracles?.[team.owner.userId];
-        return `<tr class="${i === 0 ? 'lead' : ''}"><td>${i === 0 && over ? '🏆' : i + 1}</td><td><div class="row" style="gap:8px;flex-wrap:nowrap">${teamBadge(r.team)}<span class="nm">${esc(team?.owner?.name || '')}${orc ? ` <span title="Oracle badges">🔮${orc > 1 ? `×${orc}` : ''}</span>` : ''}</span></div></td>
+        const tro = team?.owner && S.trophies?.[team.owner.userId];
+        return `<tr class="${i === 0 ? 'lead' : ''}"><td>${i === 0 && over ? '🏆' : i + 1}</td><td><div class="row" style="gap:8px;flex-wrap:nowrap">${teamBadge(r.team)}<span class="nm">${esc(team?.owner?.name || '')}${tro ? ` <span title="Games won">🏆${tro > 1 ? `×${tro}` : ''}</span>` : ''}${orc ? ` <span title="Oracle badges">🔮${orc > 1 ? `×${orc}` : ''}</span>` : ''}</span></div></td>
           <td class="tot"><b>${pts(r.points)}</b></td>${log.map((l) => { const x = l.rows.find((y) => y.team === r.team); return `<td>${x ? pts(x.pts) : '·'}</td>`; }).join('')}${hasMissions ? `<td>${r.mission ? `+${pts(r.mission)}` : '·'}</td>` : ''}${hasOracle ? `<td>${r.oracle ? `+${pts(r.oracle)}` : '·'}</td>` : ''}</tr>`;
       }).join('')}</tbody></table></div></div>`;
   }

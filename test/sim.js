@@ -366,6 +366,8 @@ function bot(name) {
   const champ = a.state.gameTotals[0];
   assert(champ && champ.points === Math.max(...a.state.standings.map((r) => r.points)), 'champion by total ' + JSON.stringify(a.state.gameTotals));
   console.log('oracle pts', orcPts, '| champion', champ.team, champ.points);
+  const champOwner = [a, b, c].find((x) => x.state.me.team === champ.team);
+  assert(a.state.trophies[champOwner.userId] === 1 && Object.values(a.state.trophies).reduce((x, y) => x + y, 0) >= 1, 'champion gets a trophy ' + JSON.stringify(a.state.trophies));
   console.log('standings', a.state.standings.map((r) => `${r.team} ${r.points}`).join(', '));
   const aw = a.state.result.awards;
   assert(aw.length >= 3 && aw.every((x) => x.title && x.team && x.reason), 'awards ' + JSON.stringify(aw));
@@ -376,6 +378,7 @@ function bot(name) {
   assert(a.state.status === 'lobby' && a.state.gameNo === 2 && a.state.teams.every((t) => t.count === 0), 'fresh lobby');
   assert(a.state.pointsLog.length === 2 && a.state.standings.reduce((n, r) => n + r.points, 0) === totalPts, 'room table carries over');
   assert(!a.state.myMission, 'no mission until the next auction starts');
+  assert(a.state.trophies[champOwner.userId] === 1, 'trophies carry over to the next game');
   assert(a.state.history.length === 1, 'history kept');
 
   // ---------- voice signalling ----------
