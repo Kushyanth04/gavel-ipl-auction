@@ -587,7 +587,7 @@
     const box = $('#settings');
     if (box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
     const s = S.settings;
-    const rules = `<div class="rules-card"><b>IPL rules</b><span>${fmt(s.purse)} purse</span><span>Squad ${s.minSquad}-${s.maxSquad}</span><span>Max ${s.maxOverseas} overseas</span><span>${s.maxOverseasXI} overseas in the XI</span></div>`;
+    const rules = `<div class="rules-card"><b>IPL rules</b><span>${fmt(s.purse)} purse</span><span>Squad ${s.minSquad}-${s.maxSquad}</span><span>Max ${s.maxOverseas} overseas</span><span>Max ${s.maxOverseasXI} overseas in the XI</span></div>`;
     if (!S.me.isHost) {
       box.innerHTML = `${rules}<div class="settings-grid small">
         <div>No-bid timer: <b>${s.openTimer}s</b></div><div>After a bid: <b>${s.bidTimer}s +${s.warBonus}s per extra rival</b></div>

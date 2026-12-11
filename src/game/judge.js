@@ -53,7 +53,7 @@ function buildPrompt(entries, code = 'GAV-0000') {
   const r1 = entries.find((e) => e.round1)?.round1;
   return `You are the head judge of a fantasy IPL auction played by a group of friends. Each friend bought a squad in a live auction and picked a Playing XI plus Impact Player substitutes.
 
-Game rules: ${fmtLakhs(R.purse)} purse, squads of ${R.minSquad} to ${R.maxSquad} players, max ${R.maxOverseas} overseas in a squad and ${R.maxOverseasXI} in a Playing XI. If the XI already has ${R.maxOverseasXI} overseas players, the Impact Player must be Indian.
+Game rules: ${fmtLakhs(R.purse)} purse, squads of ${R.minSquad} to ${R.maxSquad} players, max ${R.maxOverseas} overseas in a squad and max ${R.maxOverseasXI} in a Playing XI (fewer is allowed). If the XI already has ${R.maxOverseasXI} overseas players, the Impact Player must be Indian.
 
 Judge which team would most likely win an IPL season.
 ${final ? `
@@ -68,7 +68,8 @@ FIRST, CHECK FORM (if you can browse):
 WEIGH:
 - Batting: powerplay intent, middle-overs control, finishing, depth, left/right mix.
 - Bowling: powerplay, middle overs and death options, pace/spin balance, at least five or six genuine bowlers.
-- Balance: is the WK a real keeper, sensible batting order, roles not duplicated, overseas slots used on match-winners.
+- Balance: is the WK a real keeper, sensible batting order, roles not duplicated, and are the overseas picks genuine match-winners?
+- Overseas and experience: overseas stars often bring express pace, power hitting and big-game experience. If an XI has few or no overseas players, or little IPL and pressure-game experience, say whether that will cost it in tight games and knockouts, and score it in. If Indian players already cover those roles, fewer overseas is not a weakness: judge the XI on quality, not on the count.
 - Conditions: flat decks with short boundaries (Chinnaswamy, Wankhede, Hyderabad), slow turners (Chepauk, Ekana), pace and bounce (Mullanpur, Dharamsala, Guwahati), big grounds (Eden at night, Ahmedabad, Jaipur), and heavy dew at night. A side that only works on one kind of pitch scores lower.
 - Impact Player: does the first sub cover a real gap, and is it legal under the overseas rule?
 - Captaincy choice.
