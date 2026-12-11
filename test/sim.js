@@ -5,7 +5,8 @@ const os = require('node:os');
 process.env.PORT = process.env.PORT || '3999';
 process.env.DB_PATH = path.join(os.tmpdir(), `ipl-sim-${Date.now()}.db`);
 process.env.AUTO_BOT = '0';
-process.env.MISSION_READ_MS = '0'; // no countdown before the first player in tests // fixed 3-team room; the auto-bot has its own test
+process.env.MISSION_READ_MS = '0';
+process.env.MINI_COUNTDOWN_MS = '400'; // no countdown before the first player in tests // fixed 3-team room; the auto-bot has its own test
 const { server } = require('../src/server');
 const { io } = require('socket.io-client');
 const { PLAYERS } = require('../src/data/players');
@@ -219,6 +220,7 @@ function bot(name) {
   const r = a.state.result;
   assert(r.quiz && r.quiz.questions.length === 3 && r.quiz.players.length === 2, 'quiz scored ' + JSON.stringify(r.quiz));
   for (const uid of r.quiz.oracles) assert(a.state.oracles[uid] === 1, 'oracle badge counted');
+  for (const t of r.quiz.bonusTeams) assert(a.state.standings.find((x) => x.team === t).oracle === 1, 'oracle +1 room point');
   assert(!(await b.call('guess', { qid: qz.questions[0].id, team: qz.teams[0] })).ok, 'guesses closed after the verdict');
   console.log('guessing game:', r.quiz.questions.map((q) => `${q.text} ${q.correct.join('/')}`).join(' | '), '| oracles', r.quiz.oracles.length);
   console.log('WINNER', r.winner, '|', r.headline);
@@ -260,8 +262,18 @@ function bot(name) {
   console.log('trade purses CSK', pCSK, '->', purse('CSK'), ' MI', pMI, '->', purse('MI'));
   // mini auction (starred + released only)
   await c.call('wish:toggle', { playerId: a.state.unsold[0] ?? require('../src/data/players').PLAYERS.map((p) => p.id).find((i) => !a.state.teams.some((t) => t.players.some((p) => p.id === i))) });
-  assert((await a.call('host:startMini', { mode: 'starred' })).ok, 'start mini');
-  await sleep(300);
+  // everyone taps ready -> the mini auction starts on its own after a short countdown
+  assert((await a.call('trade:ready')).ok && (await b.call('trade:ready')).ok, 'ready');
+  await sleep(100);
+  assert(!a.state.miniStartsAt, 'no countdown until everyone is ready');
+  await c.call('trade:ready');
+  await sleep(100);
+  assert(a.state.miniStartsAt && a.state.status === 'trading', 'countdown started');
+  await c.call('trade:ready'); // un-ready cancels it
+  await sleep(100);
+  assert(!a.state.miniStartsAt, 'countdown cancelled');
+  await c.call('trade:ready');
+  await sleep(700);
   assert(a.state.status === 'auction' && a.state.stage === 'mini', 'mini auction running');
   console.log('mini pool', a.state.totalInPool, 'first set', a.state.current?.set);
   assert(a.state.rtmCards.CSK === 1 && a.state.rtmFrom[relId] === 'CSK', 'CSK gets an RTM card for its released player ' + JSON.stringify(a.state.rtmCards));
@@ -309,9 +321,14 @@ function bot(name) {
   await sleep(100);
   const notHostPrompt = await b.call('host:judgePrompt');
   assert(!notHostPrompt.ok, 'only host gets the prompt');
+  assert((await c.call('guess', { qid: a.state.quiz.questions[0].id, team: 'CSK' })).ok, 'guess before the copy');
   const pr = await a.call('host:judgePrompt');
+  await sleep(100);
   const vcode = a.state.judgeStatus.code;
   assert(pr.ok && pr.prompt.includes(`"code": "${vcode}"`), 'prompt has the verdict code');
+  assert(a.state.quiz.locked && !(await c.call('guess', { qid: a.state.quiz.questions[1].id, team: 'MI' })).ok, 'copying the prompt locks guesses');
+  for (const bit of ['THIS IS THE FINAL VERDICT', 'Round 1 (mega auction verdict)', 'Changes since round 1', "Don't copy the round 1 scores", 'Bench (injury cover', '"change"']) assert(pr.prompt.includes(bit), 'final prompt missing: ' + bit);
+  console.log('final prompt round 1 context:', pr.prompt.split('\n').filter((l) => l.startsWith('- Bought in the mini') || l.startsWith('- Released')).slice(0, 2).join(' | '));
   const bad = await a.call('host:judgeManual', { text: 'sorry I cannot help' });
   assert(!bad.ok, 'garbage reply rejected');
   const owned = a.state.teams.filter((t) => t.owner && t.count).map((t) => t.code);
@@ -344,7 +361,11 @@ function bot(name) {
     assert(l.rows[0].pts === 10 && l.rows.every((x) => x.pts === gapPoints(x.score, top)), 'gap points ' + JSON.stringify(l.rows));
   }
   const totalPts = a.state.standings.reduce((n, r) => n + r.points, 0);
-  assert(totalPts === misPts + a.state.pointsLog.reduce((n, l) => n + l.rows.reduce((m, x) => m + x.pts, 0), 0), 'table sums verdicts + missions');
+  const orcPts = a.state.standings.reduce((n, r) => n + (r.oracle || 0), 0);
+  assert(totalPts === misPts + orcPts + a.state.pointsLog.reduce((n, l) => n + l.rows.reduce((m, x) => m + x.pts, 0), 0), 'table sums verdicts + missions + oracle');
+  const champ = a.state.gameTotals[0];
+  assert(champ && champ.points === Math.max(...a.state.standings.map((r) => r.points)), 'champion by total ' + JSON.stringify(a.state.gameTotals));
+  console.log('oracle pts', orcPts, '| champion', champ.team, champ.points);
   console.log('standings', a.state.standings.map((r) => `${r.team} ${r.points}`).join(', '));
   const aw = a.state.result.awards;
   assert(aw.length >= 3 && aw.every((x) => x.title && x.team && x.reason), 'awards ' + JSON.stringify(aw));

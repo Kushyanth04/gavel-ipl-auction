@@ -82,6 +82,7 @@ const CAMPAIGN = {
   gapPerPoint: 3,
   minPoints: 1,
   missionPoints: 2,               // completed secret mission
+  oraclePoints: 1,                // best guesser of a round (ties all get it)
   rtmCards: 2,                    // max RTM cards per team in the mini auction (only if you released someone)
   rtmSecs: 10,
 };

@@ -243,6 +243,7 @@ io.on('connection', (socket) => {
   handle('host:claim', () => needRoom().claimHost(userId));
   handle('host:addBot', () => needRoom().addBot(userId));
   handle('botvote', ({ yes }) => needRoom().voteBot(userId, !!yes));
+  handle('set:skipvote', () => needRoom().voteSkipSet(userId));
   handle('host:startNow', () => needRoom().startNow(userId));
   handle('host:closeBotVote', () => needRoom().closeBotVote(userId));
   handle('host:removeBot', ({ team }) => needRoom().removeBot(userId, String(team)));

@@ -34,12 +34,16 @@ const verdict = (code, extra = {}) => ({
     assert(prompt.includes(bit), 'prompt is missing: ' + bit);
   }
   assert(!/ONLY a JSON object/.test(prompt), 'prompt must allow research before the JSON');
+  assert(prompt.includes('Bench (injury cover, not playing)') && prompt.includes('"bench"') && !prompt.includes('THIS IS THE FINAL VERDICT'), 'bench in the mega prompt, no round 1 section');
+  const r1 = { winner: 'MI', of: 2, score: 78, rank: 2, verdict: 'Thin death bowling.', released: ['Trent Boult (₹12.5 Cr)'], bought: ['Pat Cummins (₹9 Cr)'], tradedIn: [], tradedOut: [], xiIn: ['Pat Cummins'], xiOut: ['Trent Boult'] };
+  const p2 = buildPrompt([{ ...entries[0], round1: r1 }, { ...entries[1], round1: { ...r1, rank: 1, score: 84 } }], 'GAV-2222');
+  for (const bit of ['THIS IS THE FINAL VERDICT', 'won by MI', 'Round 1 (mega auction verdict): 78/100, ranked #2 of 2', 'Bought in the mini auction: Pat Cummins (₹9 Cr)', "Don't copy the round 1 scores", '"change"']) assert(p2.includes(bit), 'final prompt missing: ' + bit);
   console.log(`prompt ok (${prompt.length} chars)`);
 
   // ---- parser ----
   const messy = `Let me look these players up first.\n\nCSK {strong} on paper... Sources: [1] cricinfo.\n\n**Verdict**\n\`\`\`json\n${JSON.stringify(verdict('GAV-7Q3X'), null, 2)}\n\`\`\`\nHope that helps! {not json}`;
   const r = parseReply(messy, entries, 'GAV-7Q3X');
-  assert(r.winner === 'MI' && r.teams[0].team === 'MI' && r.teams[1].bestBuy === 'Kuldeep at 2 Cr', 'parses messy answer ' + JSON.stringify(r).slice(0, 200));
+  assert(r.winner === 'MI' && r.teams[0].team === 'MI' && r.teams[1].bestBuy === 'Kuldeep at 2 Cr' && typeof r.teams[0].bench === 'string', 'parses messy answer ' + JSON.stringify(r).slice(0, 200));
   const lower = parseReply(JSON.stringify(verdict('gav-7q3x', { teams: verdict('').teams.map((t) => ({ ...t, team: t.team.toLowerCase() })) })), entries, 'GAV-7Q3X');
   assert(lower.teams.length === 2 && lower.teams.every((t) => !t.note), 'case-insensitive codes');
   let err = null;
@@ -66,6 +70,8 @@ const verdict = (code, extra = {}) => ({
   const bj = (await builtinJudge(entries)).result;
   for (const t of bj.teams) {
     assert(typeof t.conditions === 'number' && t.venueNote, 'builtin missing venue fit ' + JSON.stringify(t));
+    assert(t.bench, 'built-in bench note');
+    console.log(`  ${t.team} bench: ${t.bench}`);
     console.log(`  ${t.team} ${t.score}: pitches ${t.conditions}/10, best buy: ${t.bestBuy || '-'}, worst: ${t.worstBuy || '-'}`);
   }
 

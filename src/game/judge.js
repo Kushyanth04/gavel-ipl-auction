@@ -28,18 +28,38 @@ function teamBlock(e) {
     'Playing XI in batting order:',
     ...xi.map((p, i) => `${i + 1}. ${describePlayer(p, e.lineup)}`),
     `Impact player substitutes (first = preferred): ${impact.length ? impact.map((p) => describePlayer(p, e.lineup)).join('; ') : 'none'}`,
-    `Rest of squad: ${bench.length ? bench.map((p) => p.name).join(', ') : 'none'}`,
+    `Bench (injury cover, not playing): ${bench.length ? '' : 'none'}`,
+    ...bench.map((p) => `- ${describePlayer(p, e.lineup)}`),
+    ...(e.round1 ? round1Lines(e.round1) : []),
   ].join('\n');
+}
+
+// What a team looked like in the mega auction verdict, and what changed since
+function round1Lines(r) {
+  const list = (a) => (a.length ? a.join(', ') : 'none');
+  return [
+    `Round 1 (mega auction verdict): ${r.score}/100, ranked #${r.rank} of ${r.of}.${r.verdict ? ` Judge said: "${r.verdict}"` : ''}`,
+    'Changes since round 1:',
+    `- Released: ${list(r.released)}`,
+    `- Bought in the mini auction: ${list(r.bought)}`,
+    `- Traded in: ${list(r.tradedIn)}; traded out: ${list(r.tradedOut)}`,
+    `- Playing XI changes: in ${list(r.xiIn)}; out ${list(r.xiOut)}`,
+  ];
 }
 
 function buildPrompt(entries, code = 'GAV-0000') {
   const R = FIXED_RULES;
+  const final = entries.some((e) => e.round1);
+  const r1 = entries.find((e) => e.round1)?.round1;
   return `You are the head judge of a fantasy IPL auction played by a group of friends. Each friend bought a squad in a live auction and picked a Playing XI plus Impact Player substitutes.
 
 Game rules: ${fmtLakhs(R.purse)} purse, squads of ${R.minSquad} to ${R.maxSquad} players, max ${R.maxOverseas} overseas in a squad and ${R.maxOverseasXI} in a Playing XI. If the XI already has ${R.maxOverseasXI} overseas players, the Impact Player must be Indian.
 
 Judge which team would most likely win an IPL season.
-
+${final ? `
+THIS IS THE FINAL VERDICT (round 2). After the mega auction (round 1, won by ${r1.winner}), owners released players, traded and bought in a mini auction. Each team below lists its round 1 score and what changed.
+Score the new squads fresh on the same scale. Use round 1 only to explain what changed and whether it helped (say so in "change"). Don't copy the round 1 scores: a team that got better should score higher, one that got worse should drop.
+` : ''}
 FIRST, CHECK FORM (if you can browse):
 - Look up each player's latest IPL and T20 form (last 1-2 seasons).
 - Uncapped players often have no IPL or international record. For them, check the Syed Mushtaq Ali Trophy, Vijay Hazare Trophy, Ranji Trophy and state T20 leagues (TNPL, Maharaja Trophy, MPL, UP T20, DPL), plus SA20 or ILT20 if they played there.
@@ -52,7 +72,8 @@ WEIGH:
 - Conditions: flat decks with short boundaries (Chinnaswamy, Wankhede, Hyderabad), slow turners (Chepauk, Ekana), pace and bounce (Mullanpur, Dharamsala, Guwahati), big grounds (Eden at night, Ahmedabad, Jaipur), and heavy dew at night. A side that only works on one kind of pitch scores lower.
 - Impact Player: does the first sub cover a real gap, and is it legal under the overseas rule?
 - Captaincy choice.
-- Minor: bench depth for injuries (squads under ${R.minSquad} lose points here), value for money.
+- Bench: are the Impact subs and bench real cover (a backup keeper, backup pace and spin, an overseas swap)? Was money parked on players who won't play? Squads under ${R.minSquad} lose points here.
+- Minor: value for money.
 Penalise clear structural problems (no real keeper, fewer than five bowlers, too few players).
 
 SCORING SCALE (stick to it):
@@ -86,6 +107,8 @@ After any research, end your reply with ONE JSON object in exactly this shape. P
       "keyPlayer": "<player name>",
       "bestBuy": "<player and why, one line>",
       "worstBuy": "<player and why, one line>",
+      "bench": "<are the Impact subs and bench real cover, and was bench money well spent? one line>",${final ? `
+      "change": "<what changed since round 1 and whether it helped, one line>",` : ''}
       "verdict": "<2-3 sentences, fair, specific and a little playful; friends will read this together>"
     }
   ],
@@ -135,6 +158,8 @@ function normalise(result, entries) {
       keyPlayer: String(t.keyPlayer || ''),
       bestBuy: String(t.bestBuy || ''),
       worstBuy: String(t.worstBuy || ''),
+      bench: String(t.bench || ''),
+      change: String(t.change || ''),
       verdict: String(t.verdict || ''),
     }));
   for (const c of codes) if (!teams.find((t) => t.team === c)) teams.push({ ...heuristicTeam(entries.find((e) => e.team.code === c)), note: 'scored offline' });
@@ -184,6 +209,21 @@ function venueFit(xi) {
     : even ? 'Short of answers everywhere: no venue type really suits this XI.'
     : `Most at home on ${best.name} pitches like ${best.eg}; most exposed on ${worst.name} tracks like ${worst.eg}.`;
   return { score, fit, note, worst: worst.name };
+}
+
+// Does the bench (Impact subs included) cover a keeper, a pacer, a spinner and an overseas slot?
+function benchNote(e) {
+  const playing = new Set(e.lineup.xi);
+  const cover = e.squad.filter((p) => !playing.has(p.id));
+  if (!cover.length) return 'No bench at all: one injury and the XI is short.';
+  const has = (f) => cover.some(f);
+  const gaps = [];
+  if (!has((p) => p.role === 'WK')) gaps.push('keeper');
+  if (!has((p) => p.bowlType === 'P' && p.bowl >= 55)) gaps.push('pacer');
+  if (!has((p) => p.bowlType === 'S' && p.bowl >= 55)) gaps.push('spinner');
+  const parked = cover.reduce((a, p) => a + (p.price || 0), 0);
+  const money = parked >= 1500 ? ` ${fmtLakhs(parked)} is sitting on the bench.` : '';
+  return (gaps.length ? `No backup ${gaps.join(', ')} on the bench.` : 'Bench covers keeper, pace and spin.') + money;
 }
 
 function heuristicTeam(e) {
@@ -250,6 +290,7 @@ function heuristicTeam(e) {
     keyPlayer: star?.name || '',
     bestBuy: best && best.gain > 0 ? `${best.p.name} for ${fmtLakhs(best.p.price)}: plays above his price` : '',
     worstBuy: worst && worst.gain < 0 ? `${worst.p.name} for ${fmtLakhs(worst.p.price)}: a lot of money for what he adds` : '',
+    bench: benchNote(e),
     verdict: `Batting ${batting.toFixed(1)}/10, bowling ${bowling.toFixed(1)}/10 with ${bowlingOptions} bowling options.`,
   };
 }

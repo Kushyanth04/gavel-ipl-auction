@@ -9,6 +9,7 @@ const store = require('../db');
 const BOT_PACE = Number(process.env.BOT_PACE || 1); // <1 makes bots act faster (tests)
 const AUTO_BOT = process.env.AUTO_BOT !== '0'; // small rooms get a bot, mid-size rooms vote on one
 const BOT_VOTE_MS = Number(process.env.BOT_VOTE_MS || 15000);
+const MINI_COUNTDOWN_MS = Number(process.env.MINI_COUNTDOWN_MS || 3000);
 const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
 const HOST_CLAIM_JUDGING_MS = 10 * 60000; // ...but while the host is away fetching the AI verdict, wait much longer
 
@@ -70,6 +71,8 @@ class Room {
     this.megaPurseLeft = {};  // team -> purse left when the mega auction ended
     this.missionsScored = false;
     this.missionPts = {};     // team -> mission points, carried across games like the room table
+    this.oraclePts = {};      // team -> Oracle points, carried across games
+    this.gameBonus = { mission: {}, oracle: {} }; // this game's bonus points, for the game champion
     this.maxSale = 0;         // for the commentator's "record buy"
     this.commentFlags = {};
     this._rtmTimer = null;
@@ -634,7 +637,7 @@ class Room {
     this.sold[c.id] = { team, price, ts: Date.now() };
     store.savePurchase(this.code, c.id, team, price);
     this.log.unshift({ type: 'sold', id: c.id, team, price, ts: Date.now(), bids: c.bidCount || 0, rivals: (c.bidders || []).length, rtm });
-    (this.buys[team] = this.buys[team] || []).push({ id: c.id, price, set: c.set, bidders: [...(c.bidders || [])], clutch: !rtm && c.bid?.team === team && !!c.bid?.clutch });
+    (this.buys[team] = this.buys[team] || []).push({ id: c.id, price, stage: this.stage, set: c.set, bidders: [...(c.bidders || [])], clutch: !rtm && c.bid?.team === team && !!c.bid?.clutch });
     this.commentate(c, team, price);
     this.fx(this, { type: 'sold', id: c.id, team, price });
   }
@@ -846,6 +849,23 @@ class Room {
 
   skipSet(userId) {
     this.requireHost(userId);
+    this.dropCurrentSet('Host skipped');
+  }
+  // Owners ask to skip the rest of the set; when every human owner has asked, it's skipped
+  voteSkipSet(userId) {
+    const team = this.teamOf(userId);
+    const c = this.current;
+    if (this.status !== 'auction' || !c) throw new GameError('No set is running.');
+    if (this.skipVote?.set !== c.set) this.skipVote = { set: c.set, teams: {} };
+    if (this.skipVote.teams[team]) delete this.skipVote.teams[team];
+    else this.skipVote.teams[team] = true;
+    if (this.humanTeams.every((t) => this.skipVote.teams[t])) {
+      this.skipVote = null;
+      return this.dropCurrentSet('Everyone voted to skip');
+    }
+    this.touch();
+  }
+  dropCurrentSet(who) {
     const c = this.current;
     if (!c) throw new GameError('No set is running.');
     const set = c.set;
@@ -853,7 +873,7 @@ class Room {
     const dropped = this.queue.filter((q) => q.set === set).map((q) => q.id);
     this.queue = this.queue.filter((q) => q.set !== set);
     for (const id of dropped) if (!this.unsold.includes(id)) this.unsold.push(id);
-    this.addChat(null, `Host skipped the rest of "${set}" (${before - this.queue.length} players moved to unsold).`);
+    this.addChat(null, `${who}: the rest of "${set}" (${before - this.queue.length} players moved to unsold).`);
     if (c.phase === 'bidding') this.resolve('skip');
     else this.touch();
   }
@@ -984,6 +1004,7 @@ class Room {
     this.releasedFrom[playerId] = { team, price: s.price };
     this.released.push(playerId);
     delete this.tradeReady[team];
+    this.checkMiniCountdown();
     store.deletePurchase(this.code, playerId);
     this.log.unshift({ type: 'released', id: playerId, team, price: s.price, ts: Date.now() });
     this.cancelOffersWith([playerId], 'A player in this offer was released.');
@@ -1075,6 +1096,7 @@ class Room {
     o.status = 'accepted';
     delete this.tradeReady[o.from];
     delete this.tradeReady[o.to];
+    this.checkMiniCountdown();
     this.log.unshift({ type: 'trade', from: o.from, to: o.to, give: o.give, get: o.get, cash: o.cash, ts: Date.now() });
     this.cancelOffersWith([...o.give, ...o.get], 'Players in this offer were traded.', o.id);
     const names = (ids) => ids.map((id) => this.catalog.get(id).name).join(', ') || 'nothing';
@@ -1102,11 +1124,39 @@ class Room {
     this.requireTrading();
     if (this.tradeReady[team]) delete this.tradeReady[team];
     else this.tradeReady[team] = true;
+    this.checkMiniCountdown();
     this.touch();
+  }
+  // Everyone ready -> the mini auction starts on its own after 3 seconds (cancelled if someone un-readies)
+  checkMiniCountdown() {
+    const all = this.claimedTeams.length && this.claimedTeams.every((t) => this.tradeReady[t]);
+    if (all && !this.miniStartsAt) {
+      this.miniStartsAt = Date.now() + MINI_COUNTDOWN_MS;
+      this.addChat(null, 'Everyone is ready. Mini auction starts in 3 seconds.');
+      this._miniTimer = setTimeout(() => {
+        this.miniStartsAt = null;
+        if (this.status !== 'trading') return;
+        try { this.launchMini(this.defaultMiniMode()); } catch (e) { this.addChat(null, e.message); this.touch(); }
+      }, MINI_COUNTDOWN_MS);
+    } else if (!all && this.miniStartsAt) {
+      clearTimeout(this._miniTimer);
+      this.miniStartsAt = null;
+      this.addChat(null, 'Mini auction countdown cancelled: someone is not ready.');
+    }
+  }
+  // released + starred players if there are any, otherwise the full unsold pool
+  defaultMiniMode() {
+    const any = this.released.length || this.claimedTeams.some((t) => (this.wishlists[t] || []).some((id) => !this.sold[id]));
+    return any ? 'starred' : 'full';
   }
   startMini(userId, mode) {
     this.requireHost(userId);
     this.requireTrading();
+    this.launchMini(mode);
+  }
+  launchMini(mode) {
+    clearTimeout(this._miniTimer);
+    this.miniStartsAt = null;
     const unsoldIds = [...this.catalog.keys()].filter((id) => !this.sold[id]);
     let ids = unsoldIds;
     if (mode === 'starred') {
@@ -1154,7 +1204,7 @@ class Room {
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
       quiz: null, judgeStatus: null, _lineupsBefore: null,
-      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null, startsAt: null,
+      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null, startsAt: null, gameBonus: { mission: {}, oracle: {} }, skipVote: null, miniStartsAt: null,
     });
     store.clearPurchases(this.code);
     this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
@@ -1214,8 +1264,37 @@ class Room {
       }
       if (lock) this.lineups[t] = { ...lu, submitted: true, auto };
       const owner = [...this.members.values()].find((m) => m.team === t);
-      return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t) };
+      return { team: TEAMS.find((x) => x.code === t), owner: owner?.name, squad, lineup: lu, autoPicked: auto, stats: this.teamStats(t), round1: this.round1For(t, lu) };
     });
+  }
+  // For the final verdict: the team's mega auction verdict and what changed since
+  round1For(t, lu) {
+    const mr = this.megaResult;
+    if (this.stage !== 'mini' || !mr) return null;
+    const i = mr.teams.findIndex((x) => x.team === t);
+    const name = (id) => (this.catalog.get(id) || this.catalog.get(Number(id)) || this.catalog.get(String(id)))?.name || id;
+    const priced = (id, price) => `${name(id)} (${fmtLakhs(price)})`;
+    const tradedIn = [];
+    const tradedOut = [];
+    for (const l of this.log) {
+      if (l.type !== 'trade') continue;
+      if (l.from === t) { tradedIn.push(...l.get.map(name)); tradedOut.push(...l.give.map(name)); }
+      if (l.to === t) { tradedIn.push(...l.give.map(name)); tradedOut.push(...l.get.map(name)); }
+    }
+    const oldXi = mr.lineups?.[t]?.xi || [];
+    return {
+      winner: mr.winner,
+      of: mr.teams.length,
+      score: i >= 0 ? mr.teams[i].score : null,
+      rank: i >= 0 ? i + 1 : null,
+      verdict: i >= 0 ? mr.teams[i].verdict : '',
+      released: Object.entries(this.releasedFrom).filter(([, r]) => r.team === t).map(([id, r]) => priced(id, r.price)),
+      bought: (this.buys[t] || []).filter((b) => b.stage === 'mini').map((b) => priced(b.id, b.price)),
+      tradedIn,
+      tradedOut,
+      xiIn: lu.xi.filter((id) => !oldXi.includes(id)).map(name),
+      xiOut: oldXi.filter((id) => !lu.xi.includes(id)).map(name),
+    };
   }
   // ---------- judging ----------
   // The host opens judging: every XI locks, the room gets a verdict code and a guessing game,
@@ -1239,6 +1318,12 @@ class Room {
   judgePrompt(userId, buildPrompt) {
     this.requireHost(userId);
     if (this.status !== 'judging') throw new GameError('Start judging first.');
+    // The host is about to see the AI's answer, so every guess locks now
+    if (this.quiz && !this.quiz.locked) {
+      this.quiz.locked = true;
+      this.addChat(null, 'Guesses are locked. The host is asking the AI judge now.');
+      this.touch();
+    }
     return buildPrompt(this.buildJudgeEntries({ lock: false }), this.judgeStatus?.code);
   }
   // Host pastes the AI's whole answer back
@@ -1265,6 +1350,7 @@ class Room {
   }
   guess(userId, qid, team) {
     if (this.status !== 'judging' || !this.quiz) throw new GameError('Guesses are closed.');
+    if (this.quiz.locked) throw new GameError('Guesses locked when the host copied the prompt.');
     const m = this.memberOf(userId);
     if (m.bot) throw new GameError('Bots do not guess.');
     if (!this.quiz.qids.includes(qid)) throw new GameError('Unknown question.');
@@ -1300,7 +1386,19 @@ class Room {
     if (this.quiz) {
       const names = Object.fromEntries([...this.members.values()].map((m) => [m.userId, m.name]));
       this.result.quiz = quiz.scoreQuiz(this.quiz, this.result, names);
-      for (const uid of this.result.quiz.oracles) this.oracles[uid] = (this.oracles[uid] || 0) + 1;
+      // Oracle: a badge, plus 1 room point for the Oracle's team (once per round, ties all get it)
+      const bonus = [];
+      for (const uid of this.result.quiz.oracles) {
+        this.oracles[uid] = (this.oracles[uid] || 0) + 1;
+        const m = this.members.get(uid);
+        if (m?.team && !m.bot && !bonus.includes(m.team)) {
+          bonus.push(m.team);
+          this.points[m.team] = (this.points[m.team] || 0) + CAMPAIGN.oraclePoints;
+          this.oraclePts[m.team] = (this.oraclePts[m.team] || 0) + CAMPAIGN.oraclePoints;
+          this.gameBonus.oracle[m.team] = (this.gameBonus.oracle[m.team] || 0) + CAMPAIGN.oraclePoints;
+        }
+      }
+      this.result.quiz.bonusTeams = bonus;
     }
     this.quiz = null;
     this.judgeStatus = null;
@@ -1348,6 +1446,7 @@ class Room {
       if (m.done) {
         this.points[team] = (this.points[team] || 0) + CAMPAIGN.missionPoints;
         this.missionPts[team] = (this.missionPts[team] || 0) + CAMPAIGN.missionPoints;
+        this.gameBonus.mission[team] = CAMPAIGN.missionPoints;
       }
       return { team, owner: ownerOf(team), text: m.text, done: m.done, progress: m.progress, pts: m.done ? CAMPAIGN.missionPoints : 0 };
     });
@@ -1400,11 +1499,18 @@ class Room {
       return say(`${team} down to ${fmtLakhs(st.purseLeft)} with ${slots} slots left to fill 😬`);
     }
   }
+  // This game's total per team: verdict points + mission + Oracle. Decides the game champion.
+  gameTotals() {
+    const tot = {};
+    for (const l of this.pointsLog.filter((x) => x.gameNo === this.gameNo)) for (const r of l.rows) tot[r.team] = (tot[r.team] || 0) + r.pts;
+    for (const k of ['mission', 'oracle']) for (const [t, v] of Object.entries(this.gameBonus[k] || {})) tot[t] = (tot[t] || 0) + v;
+    return Object.entries(tot).map(([team, points]) => ({ team, points })).sort((a, b) => b.points - a.points);
+  }
   standings() {
     const teams = new Set([...Object.keys(this.points), ...this.claimedTeams]);
     const last = this.pointsLog[this.pointsLog.length - 1];
     const lastRank = (t) => last?.rows.find((r) => r.team === t)?.rank ?? 99;
-    return [...teams].map((team) => ({ team, points: this.points[team] || 0, mission: this.missionPts[team] ?? null }))
+    return [...teams].map((team) => ({ team, points: this.points[team] || 0, mission: this.missionPts[team] ?? null, oracle: this.oraclePts[team] ?? null }))
       .sort((a, b) => b.points - a.points || lastRank(a.team) - lastRank(b.team));
   }
 
@@ -1442,7 +1548,7 @@ class Room {
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
       botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
-      missionsScored: this.missionsScored, missionPts: this.missionPts, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
+      missionsScored: this.missionsScored, missionPts: this.missionPts, oraclePts: this.oraclePts, gameBonus: this.gameBonus, skipVote: this.skipVote || null, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
   }
@@ -1460,7 +1566,8 @@ class Room {
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
       botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, missions: data.missions || {}, buys: data.buys || {},
-      megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {},
+      megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {}, oraclePts: data.oraclePts || {},
+      gameBonus: data.gameBonus || { mission: {}, oracle: {} }, skipVote: data.skipVote || null,
       maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
     });
     for (const m of data.members || []) r.members.set(m.userId, { ...m, sockets: new Set() });
@@ -1538,10 +1645,19 @@ class Room {
         questions: this.quiz.qids.map((id) => ({ id, text: quiz.QUESTIONS.find((q) => q.id === id)?.text || id })),
         teams: Object.keys(this.lineups).filter((t) => this.lineups[t]?.submitted),
         mine: this.quiz.picks[userId] || {},
+        locked: !!this.quiz.locked,
         guessed: Object.values(this.quiz.picks).filter((p) => Object.keys(p).length >= this.quiz.qids.length).length,
         players: [...this.members.values()].filter((m) => !m.bot && (m.sockets.size > 0 || m.team)).length,
       } : null,
       oracles: this.oracles,
+      gameTotals: this.status === 'results' ? this.gameTotals() : null,
+      miniStartsAt: this.status === 'trading' ? this.miniStartsAt || null : null,
+      skipVote: this.status === 'auction' && this.current ? {
+        set: this.current.set,
+        count: this.skipVote?.set === this.current.set ? this.humanTeams.filter((t) => this.skipVote.teams[t]).length : 0,
+        total: this.humanTeams.length,
+        mine: !!(myTeam && this.skipVote?.set === this.current.set && this.skipVote.teams[myTeam]),
+      } : null,
       startsAt: this.status === 'auction' ? this.startsAt || null : null,
       botVote: this.botVote ? {
         endsAt: this.botVote.endsAt,
@@ -1621,6 +1737,7 @@ class Room {
     clearTimeout(this._rtmTimer);
     clearTimeout(this._botVoteTimer);
     clearTimeout(this._startTimer);
+    clearTimeout(this._miniTimer);
     this.clearBotTimers();
   }
 }

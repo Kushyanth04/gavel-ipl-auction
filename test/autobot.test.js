@@ -110,6 +110,24 @@ const bots = (r) => [...r.members.values()].filter((m) => m.bot);
     console.log('mission countdown ok');
     [...ps, ...b.ps].forEach((p) => p.s.close());
   }
+  // skip-set vote: every human owner has to agree; bots don't count
+  {
+    process.env.MISSION_READ_MS = '0';
+    const { ps, r } = await room(2);
+    await ps[0].call('auction:start'); await sleep(250);
+    const set = r.current.set;
+    const left = r.queue.filter((q) => q.set === set).length;
+    assert((await ps[0].call('set:skipvote')).ok, 'vote 1');
+    await sleep(100);
+    assert(ps[1].state.skipVote.count === 1 && ps[1].state.skipVote.total === 2 && r.current.set === set, 'one of two');
+    assert((await ps[0].call('set:skipvote')).ok && r.skipVote.teams && !r.skipVote.teams.CSK, 'toggle off');
+    await ps[0].call('set:skipvote');
+    assert((await ps[1].call('set:skipvote')).ok, 'vote 2');
+    await sleep(200);
+    assert(!r.queue.some((q) => q.set === set) && r.unsold.length >= left && ps[0].state.chat.some((m) => /Everyone voted to skip/.test(m.text)), `set skipped (${set}, ${left} to unsold)`);
+    console.log('skip-set vote ok:', set);
+    ps.forEach((p) => p.s.close());
+  }
   console.log('AUTOBOT OK');
   process.exit(0);
 })();
