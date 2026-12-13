@@ -637,3 +637,33 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .pts td.tot b { color: var(--amber); font-size: 17px; }
 .profile a { color: var(--amber); }
 .chip.mystar { border-color: var(--amber); color: var(--amber); }
+
+/* home: account, entry, live rooms, stats */
+.acct { margin-bottom: 14px; }
+.acct-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.acct-name { margin: 2px 0; }
+.acct-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.guest-name { margin: 0 0 12px; }
+.hidden { display: none !important; }
+.entry2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.entry2 .card { display: flex; flex-direction: column; gap: 10px; }
+.entry2 h2 { font-size: 20px; margin: 0; }
+.entry2 .hint { margin: 0; flex: 1; }
+.entry2 .code-input { width: 100%; flex: 1; }
+.entry2 .btn.big { margin-top: auto; }
+.live-banner { display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 10px; border-radius: 14px; border: 1px solid rgba(255,182,39,.55); background: rgba(255,182,39,.07); }
+.stats-box { margin-bottom: 28px; }
+.stats-head h2 { margin: 0 0 10px; }
+.seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; border: 1px solid var(--line-2); margin-bottom: 12px; }
+.seg button { flex: 1; padding: 8px 6px; border-radius: 9px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.seg button.on { background: var(--line-2); color: var(--text); }
+.gboard tr[data-who] { cursor: pointer; }
+.pcard { margin-top: 12px; }
+.menu-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+.menu-sub { margin: 14px 0 6px; font-size: 15px; }
+.peek-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.stats-modal { max-height: 85vh; overflow-y: auto; }
+@media (max-width: 640px) {
+  .entry2 h2 { font-size: 18px; }
+}
+.acct a, .stats-box a { color: var(--amber); }

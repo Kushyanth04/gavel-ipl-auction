@@ -153,6 +153,26 @@ function client(userId) {
   const grp = mine.groups.find((x) => x.code === gc);
   assert(grp && grp.members.length === 3 && grp.members[0].handle === 'kush07' && Number(grp.members[0].wins) === 1, `leaderboard ${JSON.stringify(grp)}`);
   assert(grp.members[0].me && !grp.members[1].me && grp.members.every((m) => m.uid === undefined), 'me flag, no device ids leaked');
+  // a room for the group: made once, then everyone in the group sees it and lands in the same room
+  const gr1 = await ravi.call('group:room', { userId: ravi.userId, code: gc });
+  assert(gr1.ok && !gr1.existing, `group room: ${gr1.error}`);
+  const gr2 = await sam.call('group:room', { userId: sam.userId, code: gc });
+  assert(gr2.ok && gr2.existing && gr2.code === gr1.code, 'same room for the group');
+  assert((await sam.call('room:join', { code: gr1.code, userId: sam.userId, name: 'Sam' })).ok, 'join group room');
+  let kg = await a.call('profile:get', { userId: 'persist_host_000001' });
+  const live = kg.groups.find((x) => x.code === gc).live;
+  assert(live && live.code === gr1.code && live.online === 1, `live room shown: ${JSON.stringify(live)}`);
+  // exit room: seat kept, socket stops getting updates
+  assert((await sam.call('room:leave')).ok, 'leave room');
+  kg = await a.call('profile:get', { userId: 'persist_host_000001' });
+  assert(kg.groups.find((x) => x.code === gc).live.online === 0 && kg.groups.find((x) => x.code === gc).live.people === 1, 'seat kept after exit');
+  assert(!(await sam.call('host:pause')).ok, 'no room actions after exit');
+  // look up anyone by ID; rename
+  const lk = await sam.call('profile:lookup', { handle: 'KUSH07' });
+  assert(lk.ok && lk.profile.handle === 'kush07' && Number(lk.stats.wins) === 1, 'lookup by ID');
+  assert(!(await sam.call('profile:lookup', { handle: 'ghost_x' })).ok, 'unknown ID');
+  assert((await sam.call('profile:rename', { userId: sam.userId, name: 'Samuel' })).ok, 'rename');
+  assert((await a.call('profile:lookup', { handle: 'sam' })).name === 'Samuel', 'renamed');
   assert((await sam.call('group:leave', { userId: sam.userId, code: gc })).ok, 'leave');
   assert((await a.call('profile:get', { userId: 'persist_host_000001' })).groups[0].members.length === 2, 'left');
 

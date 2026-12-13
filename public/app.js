@@ -248,8 +248,10 @@
   // ---------- rendering ----------
   function setView(name, html) {
     if (view !== name) {
+      const fromHome = view === 'home' || name === 'home';
       view = name;
       $('#app').innerHTML = html;
+      if (fromHome) window.scrollTo({ top: 0 });
       return true;
     }
     return false;
@@ -263,18 +265,13 @@
     return `<div class="topbar"><div class="wordmark">Gavel</div>
       ${S ? `<button class="code-pill" id="copyCode" title="Copy invite link">${S.code}</button>` : ''}
       <span id="conn"></span><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span><div class="spacer"></div>${right}
-      ${S ? '<button class="btn sm ghost" id="peopleBtn" title="Players and host">👥</button>' : ''}
-      <button class="btn sm ghost" id="mute" title="Sound">${ui.muted ? '🔇' : '🔊'}</button></div>`;
+      ${S ? '<button class="btn sm ghost" id="statsBtn" title="Stats">📊</button><button class="btn sm ghost" id="peopleBtn" title="Players, sound, exit">☰</button>' : ''}</div>`;
   }
   function bindTopbar() {
     $('#copyCode')?.addEventListener('click', share);
     $('#peopleBtn')?.addEventListener('click', openPeople);
+    $('#statsBtn')?.addEventListener('click', openStats);
     tickClock();
-    $('#mute')?.addEventListener('click', (e) => {
-      ui.muted = !ui.muted;
-      localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
-      e.currentTarget.textContent = ui.muted ? '🔇' : '🔊';
-    });
   }
   // ---------- your starred player is up: a quiet nudge (no sound, no warning before it comes up) ----------
   function starAlertCheck() {
@@ -333,7 +330,9 @@
     const root = $('#modal-root');
     const draw = () => {
       const canClaim = !S.me.isHost && hostAway() >= 30000;
-      root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Players</h3><div class="spacer"></div><button class="btn sm" id="pplInvite">🔗 Invite link</button></div>
+      root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Room ${S.code}</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
+        <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
+        <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
           ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
           ${m.bot ? '' : `<button class="btn sm ghost" data-peek="${esc(m.userId)}" title="Stats">📊</button>`}
@@ -345,6 +344,16 @@
     root.onclick = async (e) => {
       if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; return; }
       if (e.target.closest('#pplInvite')) return share();
+      if (e.target.closest('#pplMute')) {
+        ui.muted = !ui.muted;
+        localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
+        return draw();
+      }
+      if (e.target.closest('#pplExit')) {
+        root.innerHTML = ''; root.onclick = null;
+        if (await confirmBox('Exit this room?', `Your seat${S.me?.team ? ` and ${S.me.team}` : ''} stay yours. Rejoin any time from the home screen or with code <b>${S.code}</b>.`, 'Exit room')) exitRoom();
+        return;
+      }
       if (e.target.closest('#pplBack')) return draw();
       const pk = e.target.closest('[data-peek]');
       if (pk) {
@@ -365,6 +374,48 @@
         if (await confirmBox(`Make ${m?.name || 'them'} the host?`, 'They get the host controls (pause, skip, end auction, judge). You become a regular player.', 'Make host')) call('host:transfer', { to: mk.dataset.mkhost });
       }
     };
+  }
+  async function exitRoom() {
+    if (voice.on) voiceLeave(true);
+    await call('room:leave', {}, true);
+    S = null;
+    prevS = null;
+    view = null;
+    $('#modal-root').innerHTML = '';
+    for (const id of ['hostBanner', 'seatBanner']) $(`#${id}`)?.remove();
+    history.replaceState(null, '', '/');
+    render();
+    renderVoice();
+    renderReactBar();
+  }
+  // 📊 in a room: you, everyone here, your groups
+  async function openStats() {
+    const root = $('#modal-root');
+    const res = await call('profile:get', { userId }, true);
+    if (!res.ok) return;
+    const people = S.members.filter((m) => !m.bot && m.userId !== S.me?.userId);
+    const draw = () => {
+      root.innerHTML = `<div class="modal-back"><div class="modal card stats-modal"><div class="row"><h3 style="margin:0">Stats</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
+        <h4 class="menu-sub">You${res.profile ? ` · ${esc(res.profile.handle)}` : ''}</h4>${profileStats(res.stats)}
+        ${people.length ? `<h4 class="menu-sub">In this room</h4><div class="peek-list">${people.map((m) => `<button class="btn sm" data-peek="${esc(m.userId)}">${m.team ? teamBadge(m.team) : ''} ${esc(m.name)}</button>`).join('')}</div>` : ''}
+        ${(res.groups || []).map((g) => `<h4 class="menu-sub">${esc(g.name)}</h4><div class="table-wrap"><table class="gboard"><thead><tr><th></th><th>Player</th><th>🏆</th><th>Games</th><th>Pts</th><th>Avg</th></tr></thead><tbody>
+          ${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.avg_rank == null ? '–' : Math.round(Number(m.avg_rank) * 10) / 10}</td></tr>`).join('')}</tbody></table></div>`).join('')}
+        ${res.profile ? '' : '<p class="small muted">Make a player ID on the home screen to keep your stats and join groups.</p>'}
+        <p class="small muted">Tap anyone for their full stats.</p></div></div>`;
+    };
+    draw();
+    root.onclick = async (e) => {
+      if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; return; }
+      const pk = e.target.closest('[data-peek]');
+      if (pk) {
+        const r = await call('profile:peek', { targetUserId: pk.dataset.peek });
+        if (r.ok) showCardModal(r, () => { draw(); root.onclick = handler; });
+        return;
+      }
+      const who = e.target.closest('[data-who]');
+      if (who) lookupCard(who.dataset.who, () => { draw(); root.onclick = handler; });
+    };
+    const handler = root.onclick;
   }
   function renderHostBanner() {
     let el = $('#hostBanner');
@@ -452,11 +503,33 @@
     tick();
   }
 
+  // The name you play under: your profile's name, or what a guest typed
+  const myName = () => (ui.profile?.profile?.name || $('#guestName')?.value.trim() || localStorage.getItem('ipl_name') || '').slice(0, 20);
   function renderHome() {
     const code = routeCode();
     const name = localStorage.getItem('ipl_name') || '';
     const fresh = setView('home', `<div class="home">
       <header class="home-top"><span class="wordmark">Gavel</span><span class="muted small">IPL auction night with your friends</span></header>
+      <section class="card pad acct" id="account"><p class="muted small">Loading…</p></section>
+      <div id="liveRooms"></div>
+      <label class="field guest-name" id="guestNameBox">Your name<input id="guestName" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
+      ${code ? `<div class="card pad entry-join first">
+          <h2>Join room ${esc(code)}</h2>
+          <button class="btn gold block big" id="joinInvite">Join the room</button>
+          <p class="hint">You'll pick a free franchise inside the room.</p><div id="seatList"></div></div>` : ''}
+      <section class="entry2">
+        <div class="card pad">
+          <h2>Create a room</h2>
+          <p class="hint">You'll pick your franchise inside, then share the code.</p>
+          <button class="btn gold block big" id="createBtn">Create</button>
+        </div>
+        <div class="card pad">
+          <h2>Join a room</h2>
+          <input id="codeJ" class="code-input" maxlength="8" placeholder="Code" autocapitalize="characters" aria-label="Room code" />
+          <button class="btn block big" id="joinBtn">Join</button>
+        </div>
+      </section>
+      <section class="card pad stats-box" id="statsBox"></section>
       <section class="hero">
         <div class="hero-copy">
           <h1>Bid for your XI.</h1>
@@ -469,27 +542,6 @@
           <span class="demo-team">MI leads</span>
         </div>
       </section>
-      <section class="entry">
-        ${code ? `<div class="card pad entry-join first">
-          <h2>Join room ${esc(code)}</h2>
-          <label class="field">Your name<input id="nameJ" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
-          <input id="codeJ" type="hidden" value="${esc(code)}" />
-          <button class="btn gold block big" id="joinBtn">Join the room</button>
-          <p class="hint">You'll pick a free franchise in the lobby.</p><div id="seatList"></div></div>` : ''}
-        <div class="card pad">
-          <h2>${code ? 'Or start your own room' : 'Start a room'}</h2>
-          <label class="field">Your name<input id="nameC" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
-          <div class="field">Your franchise</div>
-          <div class="team-grid" id="homeTeams">${META.teams.map((t) => `<button class="team-tile ${ui.homeTeam === t.code ? 'sel' : ''}" data-team="${t.code}" style="--tc:${t.color};--tt:${t.text}" title="${esc(t.name)}">${t.code}</button>`).join('')}</div>
-          <button class="btn gold block big" id="createBtn">Create room</button>
-        </div>
-        ${code ? '' : `<div class="card pad">
-          <h2>Join a friend</h2>
-          <label class="field">Your name<input id="nameJ" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
-          <label class="field">Room code<input id="codeJ" class="code-input" maxlength="8" placeholder="ABC123" autocapitalize="characters" /></label>
-          <button class="btn block big" id="joinBtn">Join room</button></div>`}
-      </section>
-      <section class="card pad profile" id="profile"><p class="muted small">Loading your player ID…</p></section>
       <section class="steps">
         <h2>How a game night goes</h2>
         <ol>
@@ -501,32 +553,29 @@
       </section></div>`);
     if (!fresh) return;
     runDemo();
-    $('#homeTeams').onclick = (e) => {
-      const b = e.target.closest('[data-team]');
-      if (!b) return;
-      ui.homeTeam = b.dataset.team;
-      $$('#homeTeams .team-tile').forEach((x) => x.classList.toggle('sel', x.dataset.team === ui.homeTeam));
+    const needName = () => {
+      const n = myName();
+      if (!n) { toast('Enter your name first'); $('#guestName')?.focus(); }
+      return n;
     };
     $('#createBtn').onclick = async () => {
-      const name = $('#nameC').value.trim();
-      if (!name) return toast('Enter your name to create a room');
-      if (!ui.homeTeam) return toast('Pick a franchise first');
-      const res = await call('room:create', { userId, name, team: ui.homeTeam });
+      const n = needName();
+      if (!n) return;
+      const res = await call('room:create', { userId, name: n });
       if (res.ok) {
-        localStorage.setItem('ipl_name', name);
+        localStorage.setItem('ipl_name', n);
         localStorage.setItem('ipl_last', res.code);
         history.replaceState(null, '', `/room/${res.code}`);
       }
     };
     $('#joinBtn').onclick = () => {
-      const name = $('#nameJ').value.trim();
       const c = $('#codeJ').value.trim().toUpperCase();
-      if (!name) return toast('Enter your name to join');
       if (!c) return toast('Enter the room code your friend sent');
-      joinRoom(c, name);
+      const n = needName();
+      if (n) joinRoom(c, n);
     };
     $('#codeJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
-    $('#nameJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
+    $('#joinInvite')?.addEventListener('click', () => { const n = needName(); if (n) joinRoom(code, n); });
     if (code) loadSeats(code);
     loadProfile();
   }
@@ -535,11 +584,13 @@
   const SYNC_NOTE = 'Use this ID and PIN on any phone to keep your history synced across devices.';
   async function loadProfile() {
     const res = await call('profile:get', { userId }, true);
-    const box = $('#profile');
-    if (!box) return;
-    if (!res.ok) { box.remove(); return; }
+    if (!$('#account')) return;
+    if (!res.ok) { $('#account').remove(); $('#statsBox')?.remove(); return; }
     ui.profile = res;
-    renderProfile();
+    if (res.profile?.name && !localStorage.getItem('ipl_name')) localStorage.setItem('ipl_name', res.profile.name);
+    renderAccount();
+    renderLiveRooms();
+    renderStatsBox();
   }
   function profileStats(st) {
     if (!st || !st.games) return '<p class="muted small">No finished games yet. Your results land here after each verdict.</p>';
@@ -578,22 +629,148 @@
       }).join('')}</ul></div>`;
     }).join('');
   }
+
+  // ---------- account (top of the home screen) ----------
+  function renderAccount() {
+    const box = $('#account');
+    if (!box || !ui.profile) return;
+    const { profile } = ui.profile;
+    $('#guestNameBox')?.classList.toggle('hidden', !!profile);
+    if (profile) {
+      box.innerHTML = `<div class="acct-row"><div><div class="small muted">Signed in</div><h2 class="acct-name">${esc(profile.name)}</h2><div class="small muted">Player ID ${esc(profile.handle)}</div></div>
+        <div class="acct-btns"><button class="btn sm" id="pfRename">Edit name</button><button class="btn sm ghost" id="pfSwitch">Switch</button></div></div>
+        <p class="hint">${SYNC_NOTE}</p>`;
+      $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderAccount(); renderStatsBox(); };
+      $('#pfRename').onclick = async () => {
+        const n = (prompt('Your name in rooms', profile.name) || '').trim().slice(0, 20);
+        if (!n || n === profile.name) return;
+        const r = await call('profile:rename', { userId, name: n });
+        if (r.ok) { localStorage.setItem('ipl_name', n); profile.name = n; renderAccount(); }
+      };
+      return;
+    }
+    const login = ui.pfMode === 'login';
+    box.innerHTML = `<h2>${login ? 'Sign in' : 'Create your player ID'}</h2>
+      <p class="hint">${login ? 'Brings your titles, history and groups to this phone.' : `Keep your stats and join groups. ${SYNC_NOTE} Or skip this and play as a guest.`}</p>
+      <div class="pf-form">
+        <label class="field">Player ID<input id="pfHandle" maxlength="16" placeholder="kush07" autocapitalize="none" autocomplete="username" /></label>
+        <label class="field">PIN<input id="pfPin" maxlength="4" inputmode="numeric" pattern="[0-9]*" type="password" placeholder="4 digits" autocomplete="current-password" /></label>
+        <button class="btn gold" id="pfGo">${login ? 'Sign in' : 'Create ID'}</button>
+      </div>
+      <p class="small muted">${login ? 'New here? <a href="#" id="pfToggle">Create an ID</a>. Forgot your PIN? Ask the person who runs Gavel to reset it.' : 'Already have an ID? <a href="#" id="pfToggle">Sign in</a>.'}</p>`;
+    $('#pfToggle').onclick = (e) => { e.preventDefault(); ui.pfMode = login ? 'create' : 'login'; renderAccount(); };
+    const go = async () => {
+      const handle = $('#pfHandle').value.trim().toLowerCase();
+      const pin = $('#pfPin').value.trim();
+      if (!/^[a-z0-9_]{3,16}$/.test(handle)) return toast('Player IDs are 3 to 16 letters, numbers or _');
+      if (!/^[0-9]{4}$/.test(pin)) return toast('The PIN is 4 digits');
+      if (login) {
+        const res = await call('profile:login', { handle, pin, userId });
+        if (!res.ok) return;
+        localStorage.setItem('ipl_uid', res.uid);
+        localStorage.setItem('ipl_name', res.name);
+        location.reload();
+      } else {
+        const n = $('#guestName')?.value.trim() || localStorage.getItem('ipl_name') || handle;
+        const res = await call('profile:claim', { userId, handle, pin, name: n });
+        if (!res.ok) return;
+        localStorage.setItem('ipl_name', n);
+        toast(`Saved. You're ${res.handle} now.`, true);
+        loadProfile();
+      }
+    };
+    $('#pfGo').onclick = go;
+    $('#pfPin').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  }
+
+  // ---------- "your group is playing" / "rejoin your room" ----------
+  async function renderLiveRooms() {
+    const box = $('#liveRooms');
+    if (!box) return;
+    const STATUS = { lobby: 'in the lobby', auction: 'auction on', trading: 'trade window', building: 'picking XIs', judging: 'judging', results: 'results' };
+    const items = (ui.profile?.groups || []).filter((g) => g.live).map((g) => ({ code: g.live.code, text: `<b>${esc(g.name)}</b> is playing in room ${g.live.code}`, sub: `${STATUS[g.live.status] || g.live.status} · ${g.live.online} online` }));
+    const last = localStorage.getItem('ipl_last');
+    if (last && !items.some((x) => x.code === last) && last !== routeCode()) {
+      try {
+        const r = await fetch(`/api/rooms/${encodeURIComponent(last)}`);
+        if (r.ok) {
+          const info = await r.json();
+          items.push({ code: info.code, text: `You were in room <b>${info.code}</b>`, sub: STATUS[info.status] || info.status });
+        }
+      } catch { /* offline */ }
+    }
+    box.innerHTML = items.map((x) => `<div class="live-banner"><span class="live-dot"></span><div class="grow">${x.text}<div class="small muted">${x.sub}</div></div><button class="btn gold sm" data-live="${x.code}">Join</button></div>`).join('');
+    box.onclick = (e) => {
+      const b = e.target.closest('[data-live]');
+      if (!b) return;
+      const n = myName();
+      if (!n) { toast('Enter your name first'); return $('#guestName')?.focus(); }
+      joinRoom(b.dataset.live, n);
+    };
+  }
+
+  // ---------- stats: you, your groups, find a player ----------
+  function renderStatsBox() {
+    const box = $('#statsBox');
+    if (!box || !ui.profile) return;
+    const { profile, stats, history: hist } = ui.profile;
+    const tab = profile ? ui.statsTab || 'me' : 'me';
+    const tabs = profile ? `<div class="seg">${[['me', 'You'], ['groups', `Groups${ui.profile.groups?.length ? ` (${ui.profile.groups.length})` : ''}`], ['find', 'Find']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-stab="${k}">${l}</button>`).join('')}</div>` : '';
+    let body = '';
+    if (tab === 'me') {
+      body = profile ? `${profileStats(stats)}${profileHistory(hist)}`
+        : `${stats?.games ? profileStats(stats) + profileHistory(hist) : ''}<p class="small muted">Create a player ID above to keep your stats on any phone, see friends' stats and make groups.</p>`;
+    } else if (tab === 'groups') {
+      body = renderGroups(ui.profile.groups || []);
+    } else {
+      body = `<div class="pf-form gform"><label class="field">Player ID<input id="findId" maxlength="16" placeholder="their ID" autocapitalize="none" /></label><button class="btn" id="findBtn">Look up</button></div><div id="findOut"></div>`;
+    }
+    box.innerHTML = `<div class="stats-head"><h2>Stats</h2></div>${tabs}<div class="stats-body">${body}</div>`;
+    box.onclick = onStatsClick;
+    if (tab === 'groups') bindGroupForms();
+    if (tab === 'find') {
+      const find = async () => {
+        const r = await call('profile:lookup', { handle: $('#findId').value });
+        if (r.ok) $('#findOut').innerHTML = playerCard(r);
+      };
+      $('#findBtn').onclick = find;
+      $('#findId').onkeydown = (e) => { if (e.key === 'Enter') find(); };
+    }
+  }
+  // A stats card for anyone
+  function playerCard(r) {
+    return `<div class="pcard"><h3 style="margin:0">${esc(r.name)}</h3><p class="small muted" style="margin:2px 0 0">${r.profile ? `Player ID ${esc(r.profile.handle)}` : 'Guest, no player ID yet'}</p>
+      ${profileStats(r.stats)}${profileHistory(r.history)}</div>`;
+  }
+  function showCardModal(r, back = null) {
+    const root = $('#modal-root');
+    root.innerHTML = `<div class="modal-back"><div class="modal card">${back ? `<div class="row"><button class="btn sm ghost" id="cardBack">← Back</button></div>` : ''}
+      ${playerCard(r)}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
+    root.onclick = (e) => {
+      if (e.target.closest('#cardBack')) return back();
+      if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; }
+    };
+  }
+  async function lookupCard(handle, back) {
+    const r = await call('profile:lookup', { handle });
+    if (r.ok) showCardModal(r, back);
+  }
   // ---------- friend groups ----------
   function renderGroups(groups) {
     const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
-    const board = (g) => `<details class="pf-group" ${ui.openGroup === g.code ? 'open' : ''} data-gcode="${g.code}"><summary><b>${esc(g.name)}</b><span class="muted small">${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></summary>
+    const board = (g) => `<details class="pf-group" ${ui.openGroup === g.code ? 'open' : ''} data-gcode="${g.code}"><summary><b>${esc(g.name)}</b><span class="muted small">${g.live ? '🟢 playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></summary>
+      <button class="btn ${g.live ? 'gold' : 'green'} block" data-groom="${g.code}" style="margin-top:10px">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for this group'}</button>
       <div class="table-wrap"><table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th>Games</th><th>Pts</th><th title="Average finish">Avg</th><th title="Missions completed">🎯</th><th title="Guessing game points">🔮</th></tr></thead>
-      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table></div>
+      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table></div>
+      <p class="small muted" style="margin:6px 0 0">Tap a player for their full stats.</p>
       <div class="pf-form gform"><label class="field">Add a friend by player ID<input data-addid maxlength="16" placeholder="their ID" autocapitalize="none" /></label><button class="btn" data-add="${g.code}">Add</button></div>
       <div class="row" style="justify-content:space-between;margin-top:8px"><span class="small muted">Join code <b class="gcode">${g.code}</b> <button class="btn sm ghost" data-gcopy="${g.code}">Copy</button></span><button class="btn sm ghost" data-gleave="${g.code}">Leave group</button></div></details>`;
-    return `<h3 class="pf-sub">Groups</h3>${groups.length ? groups.map(board).join('') : '<p class="small muted">Make a group for your crew and see everyone\'s titles and points side by side. It counts every game each member plays, in any room.</p>'}
+    return `${groups.length ? groups.map(board).join('') : '<p class="small muted">Make a group for your crew. Start rooms for the group with one tap, and see everyone\'s titles and points side by side across every game they play.</p>'}
       <div class="pf-form gform"><label class="field">New group<input id="gName" maxlength="30" placeholder="Sunday Auction Crew" /></label><button class="btn gold" id="gCreate">Create</button></div>
-      <div class="pf-form gform"><label class="field">Join with a code<input id="gJoin" maxlength="6" placeholder="ABC234" autocapitalize="characters" /></label><button class="btn" id="gJoinBtn">Join</button></div>`;
+      <div class="pf-form gform"><label class="field">Join a group with its code<input id="gJoin" maxlength="6" placeholder="ABC234" autocapitalize="characters" /></label><button class="btn" id="gJoinBtn">Join</button></div>`;
   }
-  function bindGroups() {
-    const box = $('#profile');
-    if (!box) return;
-    box.querySelectorAll('details.pf-group').forEach((d) => d.addEventListener('toggle', () => { if (d.open) ui.openGroup = d.dataset.gcode; }));
+  function bindGroupForms() {
+    $$('#statsBox details.pf-group').forEach((d) => d.addEventListener('toggle', () => { if (d.open) ui.openGroup = d.dataset.gcode; }));
     $('#gCreate').onclick = async () => {
       const name = $('#gName').value.trim();
       if (name.length < 2) return toast('Give the group a name');
@@ -604,66 +781,34 @@
       const r = await call('group:join', { userId, code: $('#gJoin').value });
       if (r.ok) { ui.openGroup = r.code; toast(`You're in ${r.name}.`, true); loadProfile(); }
     };
-    box.onclick = async (e) => {
-      const add = e.target.closest('[data-add]');
-      if (add) {
-        const input = add.closest('.gform').querySelector('[data-addid]');
-        const r = await call('group:add', { userId, code: add.dataset.add, handle: input.value });
-        if (r.ok) { toast(`Added ${r.handle}.`, true); loadProfile(); }
-        return;
-      }
-      const cp = e.target.closest('[data-gcopy]');
-      if (cp) { try { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Code copied', true); } catch { toast(cp.dataset.gcopy); } return; }
-      const lv = e.target.closest('[data-gleave]');
-      if (lv && await confirmBox('Leave this group?', 'Your games stay in your own history. You can rejoin with the code.', 'Leave', true)) {
-        const r = await call('group:leave', { userId, code: lv.dataset.gleave });
-        if (r.ok) loadProfile();
-      }
-    };
   }
-  function renderProfile() {
-    const box = $('#profile');
-    if (!box || !ui.profile) return;
-    const { profile, stats, history: hist } = ui.profile;
-    if (profile) {
-      box.innerHTML = `<div class="pf-head"><div><h2>Playing as ${esc(profile.handle)}</h2><p class="hint">${SYNC_NOTE}</p></div>
-          <button class="btn sm" id="pfSwitch">Sign in as someone else</button></div>
-        ${profileStats(stats)}${renderGroups(ui.profile.groups || [])}${hist?.length ? '<h3 class="pf-sub">Your games</h3>' : ''}${profileHistory(hist)}`;
-      $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderProfile(); };
-      bindGroups();
+  async function onStatsClick(e) {
+    const st = e.target.closest('[data-stab]');
+    if (st) { ui.statsTab = st.dataset.stab; return renderStatsBox(); }
+    const who = e.target.closest('[data-who]');
+    if (who) return lookupCard(who.dataset.who);
+    const gr = e.target.closest('[data-groom]');
+    if (gr) {
+      const r = await call('group:room', { userId, code: gr.dataset.groom });
+      if (!r.ok) return;
+      localStorage.setItem('ipl_last', r.code);
+      joinRoom(r.code, myName() || ui.profile?.profile?.handle || 'Player');
       return;
     }
-    const login = ui.pfMode === 'login';
-    box.innerHTML = `<div class="pf-head"><div><h2>${login ? 'Sign in with your player ID' : 'Save your history'}</h2>
-        <p class="hint">${login ? 'Brings your titles and past games to this phone.' : `You're playing as a guest. Pick a player ID and a 4-digit PIN. ${SYNC_NOTE}`}</p></div></div>
-      ${!login && stats?.games ? profileStats(stats) : ''}
-      <div class="pf-form">
-        <label class="field">Player ID<input id="pfHandle" maxlength="16" placeholder="kush07" autocapitalize="none" autocomplete="username" /></label>
-        <label class="field">PIN<input id="pfPin" maxlength="4" inputmode="numeric" pattern="[0-9]*" type="password" placeholder="4 digits" autocomplete="current-password" /></label>
-        <button class="btn gold" id="pfGo">${login ? 'Sign in' : 'Create ID'}</button>
-      </div>
-      <p class="small muted">${login ? 'New here? <a href="#" id="pfToggle">Create an ID instead</a>. Forgot your PIN? Ask the person who runs Gavel to reset it.' : 'Played before on another phone? <a href="#" id="pfToggle">Sign in</a>.'}</p>`;
-    $('#pfToggle').onclick = (e) => { e.preventDefault(); ui.pfMode = login ? 'create' : 'login'; renderProfile(); };
-    const go = async () => {
-      const handle = $('#pfHandle').value.trim().toLowerCase();
-      const pin = $('#pfPin').value.trim();
-      if (!/^[a-z0-9_]{3,16}$/.test(handle)) return toast('Player IDs are 3 to 16 letters, numbers or _');
-      if (!/^[0-9]{4}$/.test(pin)) return toast('The PIN is 4 digits');
-      if (login) {
-        const res = await call('profile:login', { handle, pin, userId });
-        if (!res.ok) return;
-        localStorage.setItem('ipl_uid', res.uid);
-        if (!localStorage.getItem('ipl_name')) localStorage.setItem('ipl_name', res.name);
-        location.reload();
-      } else {
-        const res = await call('profile:claim', { userId, handle, pin, name: localStorage.getItem('ipl_name') || handle });
-        if (!res.ok) return;
-        toast(`Saved. You're ${res.handle} now.`, true);
-        loadProfile();
-      }
-    };
-    $('#pfGo').onclick = go;
-    $('#pfPin').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    const add = e.target.closest('[data-add]');
+    if (add) {
+      const input = add.closest('.gform').querySelector('[data-addid]');
+      const r = await call('group:add', { userId, code: add.dataset.add, handle: input.value });
+      if (r.ok) { toast(`Added ${r.handle}.`, true); loadProfile(); }
+      return;
+    }
+    const cp = e.target.closest('[data-gcopy]');
+    if (cp) { try { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Code copied', true); } catch { toast(cp.dataset.gcopy); } return; }
+    const lv = e.target.closest('[data-gleave]');
+    if (lv && await confirmBox('Leave this group?', 'Your games stay in your own history. You can rejoin with the code.', 'Leave', true)) {
+      const r = await call('group:leave', { userId, code: lv.dataset.gleave });
+      if (r.ok) loadProfile();
+    }
   }
   // "Were you playing?" Offline team owners can be reclaimed from any phone or browser
   async function loadSeats(code) {

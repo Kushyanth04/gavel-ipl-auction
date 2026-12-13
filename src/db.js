@@ -91,6 +91,7 @@ const ADDED_COLUMNS = [
   'ALTER TABLE game_history ADD COLUMN mega_points REAL',
   'ALTER TABLE game_history ADD COLUMN final_points REAL',
   'ALTER TABLE game_history ADD COLUMN mission_text TEXT',
+  'ALTER TABLE friend_groups ADD COLUMN room_code TEXT',
 ];
 
 let chain = Promise.resolve();
@@ -246,7 +247,7 @@ module.exports = {
     ], 'write');
   },
   async group(code) {
-    const r = await client.execute({ sql: 'SELECT code,name,created_by FROM friend_groups WHERE code = ?', args: [code] });
+    const r = await client.execute({ sql: 'SELECT code,name,created_by,room_code FROM friend_groups WHERE code = ?', args: [code] });
     return r.rows[0] ? { ...r.rows[0] } : null;
   },
   async groupSize(code) {
@@ -270,6 +271,9 @@ module.exports = {
     const left = await this.groupSize(code);
     if (!left) await client.execute({ sql: 'DELETE FROM friend_groups WHERE code = ?', args: [code] });
   },
+  async setGroupRoom(code, roomCode) {
+    await client.execute({ sql: 'UPDATE friend_groups SET room_code = ? WHERE code = ?', args: [roomCode, code] });
+  },
   async profileByHandle(handle) {
     const r = await client.execute({ sql: 'SELECT handle,uid,name FROM profiles WHERE handle = ?', args: [handle] });
     return r.rows[0] ? { ...r.rows[0] } : null;
@@ -277,7 +281,7 @@ module.exports = {
   // Every group this player is in, each with a leaderboard over all of its members' games
   async groupsFor(uid) {
     const gs = await client.execute({
-      sql: 'SELECT g.code, g.name FROM friend_groups g JOIN group_members m ON m.code = g.code WHERE m.uid = ? ORDER BY m.joined_at',
+      sql: 'SELECT g.code, g.name, g.room_code FROM friend_groups g JOIN group_members m ON m.code = g.code WHERE m.uid = ? ORDER BY m.joined_at',
       args: [uid],
     });
     const out = [];
@@ -290,7 +294,7 @@ module.exports = {
           WHERE m.code = ? GROUP BY m.uid ORDER BY wins DESC, points DESC, games DESC`,
         args: [g.code],
       });
-      out.push({ code: g.code, name: g.name, members: lb.rows.map((x) => ({ ...x, me: x.uid === uid, uid: undefined })) });
+      out.push({ code: g.code, name: g.name, roomCode: g.room_code || null, members: lb.rows.map((x) => ({ ...x, me: x.uid === uid, uid: undefined })) });
     }
     return out;
   },

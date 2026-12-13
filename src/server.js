@@ -160,6 +160,14 @@ app.get('/api/rooms/:code', (req, res) => {
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
 app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
+// What the home screen shows about a group's room, if it's still running
+function liveRoom(code) {
+  const r = code && rooms.get(code);
+  if (!r) return null;
+  const people = [...r.members.values()].filter((m) => !m.bot);
+  return { code: r.code, status: r.status, people: people.length, online: people.filter((m) => m.sockets.size > 0).length };
+}
+
 // ---------- sockets ----------
 io.on('connection', (socket) => {
   let userId = null;
@@ -266,7 +274,35 @@ io.on('connection', (socket) => {
     uid = cleanId(uid);
     const [profile, stats, history] = await Promise.all([store.profileByUid(uid), store.stats(uid), store.history(uid, 30)]);
     const groups = profile ? await store.groupsFor(uid) : [];
+    for (const g of groups) { g.live = liveRoom(g.roomCode); delete g.roomCode; }
     return { profile: profile ? { handle: profile.handle, name: profile.name } : null, stats, history, groups };
+  });
+  handle('profile:rename', async ({ userId: uid, name }) => {
+    const me = await needProfile(uid);
+    name = String(name || '').trim().slice(0, 20);
+    if (!name) throw new GameError('Enter a name.');
+    await store.renameProfile(me.uid, name);
+    return { name };
+  });
+  // Anyone's stats card by their player ID (home screen "Find a player", group leaderboards)
+  handle('profile:lookup', async ({ handle: h }) => {
+    const p = await store.profileByHandle(String(h || '').trim().toLowerCase());
+    if (!p) throw new GameError(`No player with the ID "${String(h || '').trim()}".`);
+    const [stats, history] = await Promise.all([store.stats(p.uid), store.history(p.uid, 10)]);
+    return { name: p.name, profile: { handle: p.handle }, stats, history };
+  });
+  // A room for a group: reuses the group's room while it's still around, otherwise makes a new one
+  handle('group:room', async ({ userId: uid, code }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    const g = await store.group(code);
+    if (!g || !(await store.inGroup(code, me.uid))) throw new GameError('You are not in that group.');
+    if (g.room_code && rooms.has(g.room_code)) return { code: g.room_code, existing: true };
+    const r = makeRoom(newCode(), me.uid);
+    r.groupName = g.name;
+    r.addChat(null, `${me.name} started this room for ${g.name}.`);
+    await store.setGroupRoom(code, r.code);
+    return { code: r.code, existing: false };
   });
   // Someone's stats card, tapped from the room's player list
   handle('profile:peek', async ({ targetUserId }) => {
@@ -415,6 +451,16 @@ io.on('connection', (socket) => {
     io.to(to).emit('voice:signal', { from: socket.id, userId, data });
   });
 
+  // Exit to the home screen: the seat and team stay, rejoin any time
+  handle('room:leave', () => {
+    if (room && userId) {
+      if (inVoice(socket.id)) io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
+      room.leaveSocket(userId, socket.id);
+      socket.leave(`room:${room.code}`);
+    }
+    room = null;
+    return {};
+  });
   socket.on('disconnect', () => {
     if (room && userId) {
       if (inVoice(socket.id)) io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
