@@ -160,6 +160,17 @@ app.get('/api/rooms/:code', (req, res) => {
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
 app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
+// Host ends the room for everyone
+function closeRoom(r, byName) {
+  r.closed = true;
+  r.dispose();
+  io.to(`room:${r.code}`).emit('room:ended', { by: byName });
+  io.in(`room:${r.code}`).socketsLeave(`room:${r.code}`);
+  rooms.delete(r.code);
+  store.deleteRoom(r.code);
+  console.log(`Room ${r.code} ended by the host`);
+}
+
 // What the home screen shows about a group's room, if it's still running
 function liveRoom(code) {
   const r = code && rooms.get(code);
@@ -186,6 +197,7 @@ io.on('connection', (socket) => {
     });
   };
   const needRoom = () => {
+    if (room?.closed) { room = null; throw new GameError('This room has ended.'); }
     if (!room || !userId) throw new GameError('Join a room first.');
     return room;
   };
@@ -427,6 +439,24 @@ io.on('connection', (socket) => {
   handle('trade:ready', () => needRoom().toggleTradeReady(userId));
   handle('host:startMini', ({ mode }) => needRoom().startMini(userId, mode));
   handle('host:restart', () => needRoom().restartGame(userId));
+  handle('host:restartGame', () => needRoom().scrapGame(userId));
+  // End a room: from inside it, or from the home screen banner (host only)
+  handle('room:end', ({ code, userId: uid }) => {
+    uid = cleanId(uid || userId);
+    const r = code ? rooms.get(String(code).toUpperCase().trim()) : room;
+    if (!r) return {};
+    if (r.hostId !== uid) throw new GameError('Only the host can end the room.');
+    closeRoom(r, r.members.get(uid)?.name || 'The host');
+    if (room === r) room = null;
+    return {};
+  });
+  // Home screen banner: is this room still going, and am I its host?
+  handle('room:status', ({ code, userId: uid }) => {
+    uid = cleanId(uid);
+    const r = rooms.get(String(code || '').toUpperCase().trim());
+    if (!r) throw new GameError('Room not found.');
+    return { status: r.status, isHost: r.hostId === uid };
+  });
   handle('host:endGame', () => needRoom().endGame(userId));
 
   // voice chat signalling (audio flows peer-to-peer)

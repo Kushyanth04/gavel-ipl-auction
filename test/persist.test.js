@@ -176,6 +176,42 @@ function client(userId) {
   assert((await sam.call('group:leave', { userId: sam.userId, code: gc })).ok, 'leave');
   assert((await a.call('profile:get', { userId: 'persist_host_000001' })).groups[0].members.length === 2, 'left');
 
+  // host restarts a running auction: back to lobby, same teams, nothing sold
+  {
+    const h = await client('persist_rs_host_0001');
+    const g2 = await client('persist_rs_guest_001');
+    const rc = (await h.call('room:create', { userId: h.userId, name: 'Host' })).code;
+    await h.call('team:pick', { team: 'CSK' });
+    await g2.call('room:join', { code: rc, userId: g2.userId, name: 'Guest' });
+    await g2.call('team:pick', { team: 'MI' });
+    assert((await h.call('auction:start')).ok, 'start');
+    await sleep(500);
+    await h.call('bid');
+    assert(!(await g2.call('host:restartGame')).ok, 'only the host restarts');
+    assert((await h.call('host:restartGame')).ok, 'restart game');
+    await sleep(200);
+    assert(h.state.status === 'lobby' && h.state.gameNo === 1, 'back in the lobby, same game number');
+    assert(h.state.me.team === 'CSK' && g2.state.me.team === 'MI', 'teams kept');
+    assert(h.state.teams.every((t) => !t.owner || t.purseLeft === 12000), 'full purses');
+    // end the room from inside: everyone is told, room is gone, snapshot deleted
+    const ended = new Promise((res) => g2.s.once('room:ended', res));
+    assert(!(await g2.call('room:end', { userId: g2.userId, code: rc })).ok, 'only the host ends it');
+    assert((await h.call('room:end', { userId: h.userId, code: rc })).ok, 'end room');
+    const ev = await ended;
+    assert(ev.by === 'Host', 'guest told who ended it');
+    assert(!(await g2.call('room:status', { code: rc, userId: g2.userId })).ok, 'room gone');
+    assert(!(await g2.call('room:join', { code: rc, userId: g2.userId, name: 'Guest' })).ok, 'cannot rejoin an ended room');
+    await sleep(800);
+    assert(!(await store.loadRecentRooms(3600e3)).some((x) => x.code === rc), 'snapshot deleted');
+    // ending from the home screen (not in the room)
+    const rc2 = (await h.call('room:create', { userId: h.userId, name: 'Host' })).code;
+    await h.call('room:leave');
+    const st2 = await h.call('room:status', { code: rc2, userId: h.userId });
+    assert(st2.ok && st2.isHost, 'status says host');
+    assert((await h.call('room:end', { code: rc2, userId: h.userId })).ok, 'end from home');
+    h.s.close(); g2.s.close();
+  }
+
   a.s.close(); phone2.s.close(); ravi.s.close(); sam.s.close();
   await stopServer(srv);
   console.log('PERSIST OK', lot ? `(lot ${lot})` : '');

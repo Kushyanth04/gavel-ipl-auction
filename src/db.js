@@ -159,6 +159,13 @@ module.exports = {
     const r = await client.execute({ sql: 'SELECT * FROM room_snapshots WHERE updated_at > ?', args: [Date.now() - sinceMs] });
     return r.rows;
   },
+  // a room the host ended: drop any pending save and the snapshot
+  deleteRoom(code) {
+    pendingRooms.delete(code);
+    clearTimeout(roomTimers.get(code));
+    roomTimers.delete(code);
+    enqueue('deleteRoom', () => client.execute({ sql: 'DELETE FROM room_snapshots WHERE code = ?', args: [code] }));
+  },
   purgeOlderThan(ms) {
     enqueue('purge', () => client.execute({ sql: 'DELETE FROM room_snapshots WHERE updated_at < ?', args: [Date.now() - ms] }));
   },

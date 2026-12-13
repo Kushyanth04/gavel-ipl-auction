@@ -161,6 +161,11 @@
     const name = localStorage.getItem('ipl_name');
     if (code && name && (S || localStorage.getItem('ipl_last') === code)) joinRoom(code, name, true);
   });
+  socket.on('room:ended', ({ by }) => {
+    localStorage.removeItem('ipl_last');
+    leaveLocal();
+    toast(`${by || 'The host'} ended the room. Start a new one any time.`);
+  });
   socket.on('disconnect', () => {
     const el = $('#conn');
     if (el) el.innerHTML = '<span class="chip red">Reconnecting…</span>';
@@ -332,6 +337,7 @@
       const canClaim = !S.me.isHost && hostAway() >= 30000;
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Room ${S.code}</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
         <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
+        ${S.me.isHost ? `<div class="menu-row">${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
           ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
@@ -348,6 +354,16 @@
         ui.muted = !ui.muted;
         localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
         return draw();
+      }
+      if (e.target.closest('#pplRestart')) {
+        root.innerHTML = ''; root.onclick = null;
+        if (await confirmBox('Restart this game?', 'Everyone goes back to the lobby with the same teams, full purses and empty squads. This game won\'t count for points or history.', 'Restart game', true)) call('host:restartGame');
+        return;
+      }
+      if (e.target.closest('#pplEnd')) {
+        root.innerHTML = ''; root.onclick = null;
+        if (await confirmBox('End this room for everyone?', 'Everyone goes back to the home screen and the room is closed. Finished games stay in everyone\'s history.', 'End room', true)) call('room:end', { userId, code: S.code });
+        return;
       }
       if (e.target.closest('#pplExit')) {
         root.innerHTML = ''; root.onclick = null;
@@ -376,8 +392,11 @@
     };
   }
   async function exitRoom() {
-    if (voice.on) voiceLeave(true);
     await call('room:leave', {}, true);
+    leaveLocal();
+  }
+  function leaveLocal() {
+    if (voice.on) voiceLeave(true);
     S = null;
     prevS = null;
     view = null;
@@ -699,8 +718,17 @@
         }
       } catch { /* offline */ }
     }
-    box.innerHTML = items.map((x) => `<div class="live-banner"><span class="live-dot"></span><div class="grow">${x.text}<div class="small muted">${x.sub}</div></div><button class="btn gold sm" data-live="${x.code}">Join</button></div>`).join('');
-    box.onclick = (e) => {
+    await Promise.all(items.map(async (x) => { const r = await call('room:status', { code: x.code, userId }, true); x.host = r.ok && r.isHost; }));
+    box.innerHTML = items.map((x) => `<div class="live-banner"><span class="live-dot"></span><div class="grow">${x.text}<div class="small muted">${x.sub}${x.host ? ' · you\'re the host' : ''}</div></div>
+      ${x.host ? `<button class="btn sm ghost" data-endroom="${x.code}">End</button>` : ''}<button class="btn gold sm" data-live="${x.code}">Join</button></div>`).join('');
+    box.onclick = async (e) => {
+      const end = e.target.closest('[data-endroom]');
+      if (end) {
+        if (!(await confirmBox(`End room ${end.dataset.endroom}?`, 'It closes for everyone. Finished games stay in everyone\'s history.', 'End room', true))) return;
+        const r = await call('room:end', { code: end.dataset.endroom, userId });
+        if (r.ok) { if (localStorage.getItem('ipl_last') === end.dataset.endroom) localStorage.removeItem('ipl_last'); toast('Room ended.', true); loadProfile(); }
+        return;
+      }
       const b = e.target.closest('[data-live]');
       if (!b) return;
       const n = myName();

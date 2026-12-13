@@ -1230,6 +1230,26 @@ class Room {
     this.addChat(null, `New game #${this.gameNo}! Same room, fresh mega auction. The points table carries on. Teams can be changed in the lobby.`);
     this.touch();
   }
+  // Host's escape hatch for a glitchy or false-started game: back to the lobby, same people and teams,
+  // and this game counts for nothing (no points, no history)
+  scrapGame(userId) {
+    this.requireHost(userId);
+    if (this.status === 'lobby') throw new GameError('The game hasn\'t started yet.');
+    if (this.final && this.status === 'results') return this.restartGame(userId);
+    for (const k of ['_timer', '_gapTimer', '_rtmTimer', '_botVoteTimer', '_startTimer', '_miniTimer']) clearTimeout(this[k]);
+    this.clearBotTimers();
+    this.pointsLog = this.pointsLog.filter((l) => l.gameNo !== this.gameNo);
+    Object.assign(this, {
+      rtmCards: {}, clockMarks: [], status: 'lobby', stage: 'mega', queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
+      wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
+      judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
+      quiz: null, judgeStatus: null, _lineupsBefore: null,
+      missions: {}, buys: {}, megaPurseLeft: {}, missionsScored: false, maxSale: 0, commentFlags: {}, botVote: null, startsAt: null, gameBonus: { mission: {}, oracle: {} }, skipVote: null, miniStartsAt: null,
+    });
+    for (const m of this.members.values()) if (m.bot) m.marqueeCap = null;
+    this.addChat(null, `🔁 Host restarted game #${this.gameNo}. Back to the lobby with full purses; that attempt doesn't count.`);
+    this.touch();
+  }
   endGame(userId) {
     this.requireHost(userId);
     if (this.status !== 'results' || !this.final) throw new GameError('Finish the current game first.');
@@ -1601,7 +1621,7 @@ class Room {
     }
   }
   scheduleSave() {
-    if (this._saveTimer) return;
+    if (this._saveTimer || this.closed) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
       try {
