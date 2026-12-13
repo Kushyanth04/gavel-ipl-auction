@@ -1,8 +1,9 @@
 // Player library: every player in IPL 2027, built on 5 December 2026 from
 //   - the 184 players retained (or traded in) by the 10 franchises at the 17 Nov 2026 deadline
 //   - the official 282-player IPL 2027 auction list released on 3 Dec 2026 (base prices, capped status)
-// Not included: players who retired (MS Dhoni) or opted out of IPL 2027 (Travis Head, Mitchell Starc,
-// Jacob Bethell), and anyone released who did not make the final auction list (David Warner, Devon Conway,
+// Not included: players who retired (MS Dhoni, Ajinkya Rahane, and Marco Jansen who quit the IPL on 30 Nov
+// after PBKS retained him) or opted out of IPL 2027 (Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
+// Matt Henry and Lockie Ferguson for the PSL; Harry Brook and Ben Duckett are serving pull-out bans), and anyone released who did not make the final auction list (David Warner, Devon Conway,
 // Jonny Bairstow, Rahmanullah Gurbaz and others).
 //
 // Row: [name, country, role, bat, bowl, bowlType, batPos, capped, basePrice, iplTeam]
@@ -130,14 +131,13 @@ const RAW = [
   ['Suryakumar Yadav', 'IND', 'BAT', 88, 0, null, 'mid', true, null, 'MI'],
   ['Tilak Varma', 'IND', 'BAT', 84, 25, 'S', 'mid', true, null, 'MI'],
   ['Will Jacks', 'ENG', 'AR', 80, 55, 'S', 'top', true, null, 'MI'],
-  // ---------- PBKS: retained / traded for IPL 2027 (19) ----------
+  // ---------- PBKS: retained / traded for IPL 2027 (18; Marco Jansen retired from the IPL on 30 Nov) ----------
   ['Azmatullah Omarzai', 'AFG', 'AR', 70, 78, 'P', 'fin', true, null, 'PBKS'],
   ['Ben Dwarshuis', 'AUS', 'AR', 66, 64, 'P', 'fin', true, null, 'PBKS'],
   ['Cooper Connolly', 'AUS', 'AR', 70, 60, 'S', 'mid', true, null, 'PBKS'],
   ['Hardik Pandya', 'IND', 'AR', 82, 76, 'P', 'fin', true, null, 'PBKS'],
   ['Harnoor Singh Pannu', 'IND', 'BAT', 64, 10, 'S', 'top', false, null, 'PBKS'],
   ['Harpreet Brar', 'IND', 'BOWL', 35, 72, 'S', 'tail', false, null, 'PBKS'],
-  ['Marco Jansen', 'SA', 'AR', 68, 78, 'P', 'fin', true, null, 'PBKS'],
   ['Marcus Stoinis', 'AUS', 'AR', 78, 60, 'P', 'fin', true, null, 'PBKS'],
   ['Musheer Khan', 'IND', 'AR', 62, 60, 'S', 'mid', false, null, 'PBKS'],
   ['Prabhsimran Singh', 'IND', 'WK', 79, 0, null, 'top', false, null, 'PBKS'],
