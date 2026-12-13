@@ -287,7 +287,12 @@
     const id = S.current.id;
     if (ui.alerted.has(id) || !(S.myWishlist || []).includes(id)) return;
     ui.alerted.add(id);
-    navigator.vibrate?.([200, 100, 200]);
+    navigator.vibrate?.([200, 100, 200]); // Android; iPhones can't vibrate from a website
+    // everyone (iPhone included) gets a gold glow around the screen that pulses twice
+    const glow = document.createElement('div');
+    glow.className = 'star-flash';
+    document.body.appendChild(glow);
+    setTimeout(() => glow.remove(), 1700);
   }
   // ---------- game clock ----------
   const STAGE_NAMES = { 'auction:mega': 'Mega auction', 'building:mega': 'Building XIs', 'judging:mega': 'Judging', 'results:mega': 'Results + vote',

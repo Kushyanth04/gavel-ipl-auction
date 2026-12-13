@@ -697,3 +697,13 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
   .demo-mini .demo-name { font-size: 17px; white-space: normal; line-height: 1.15; }
   .demo-mini .demo-amt { font-size: 23px; }
 }
+
+/* your starred player is up: gold glow around the screen, two pulses */
+.star-flash { position: fixed; inset: 0; z-index: 60; pointer-events: none; border-radius: 0;
+  box-shadow: inset 0 0 0 3px rgba(255,182,39,.9), inset 0 0 60px rgba(255,182,39,.45); opacity: 0;
+  animation: starPulse .8s ease-in-out 2; }
+@keyframes starPulse { 0%, 100% { opacity: 0; } 35%, 60% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .star-flash { animation: starFade 1.6s ease-out 1; } }
+@keyframes starFade { 0% { opacity: 1; } 100% { opacity: 0; } }
+.chip.mystar { animation: mystarIn .8s ease-in-out 2; }
+@keyframes mystarIn { 50% { background: rgba(255,182,39,.25); } }
