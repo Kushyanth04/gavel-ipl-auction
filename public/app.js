@@ -532,6 +532,10 @@
     const name = localStorage.getItem('ipl_name') || '';
     const fresh = setView('home', `<div class="home">
       <header class="home-top"><span class="wordmark">Gavel</span><span class="muted small">IPL auction night with your friends</span></header>
+      <div class="demo demo-mini" id="demo" aria-hidden="true">
+        <div class="dm-left"><div class="demo-head"><span class="live-dot"></span>Live auction</div><div class="demo-name">Jasprit Bumrah</div></div>
+        <div class="dm-right"><div class="led demo-amt">₹2 Cr</div><span class="demo-team">MI leads</span></div>
+      </div>
       <section class="card pad acct" id="account"><p class="muted small">Loading…</p></section>
       <div id="liveRooms"></div>
       <label class="field guest-name" id="guestNameBox">Your name<input id="guestName" maxlength="20" placeholder="What your friends call you" value="${esc(name)}" /></label>
@@ -552,17 +556,9 @@
         </div>
       </section>
       <section class="card pad stats-box" id="statsBox"></section>
-      <section class="hero">
-        <div class="hero-copy">
-          <h1>Bid for your XI.</h1>
-          <p class="lede">Everyone joins one room from their phone, claims a franchise and fights over players live. Then you trade, pick your Playing XI and let the AI judge crown the champion.</p>
-        </div>
-        <div class="demo" id="demo" aria-hidden="true">
-          <div class="demo-head"><span class="live-dot"></span>Live auction</div>
-          <div class="demo-name">Jasprit Bumrah</div>
-          <div class="led demo-amt">₹2 Cr</div>
-          <span class="demo-team">MI leads</span>
-        </div>
+      <section class="hero hero-text">
+        <h1>Bid for your XI.</h1>
+        <p class="lede">Everyone joins one room from their phone, claims a franchise and fights over players live. Then you trade, pick your Playing XI and let the AI judge crown the champion.</p>
       </section>
       <section class="steps">
         <h2>How a game night goes</h2>
