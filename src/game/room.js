@@ -1465,6 +1465,35 @@ class Room {
       names.push(`${m.name} (${c.team})`);
     }
     if (names.length) this.addChat(null, `🏆 Game ${this.gameNo} champion${names.length > 1 ? 's' : ''}: ${names.join(', ')} with ${top} points.`);
+    try {
+      this.onGameFinal?.(this.gameLines(tot));
+    } catch (e) {
+      console.error('could not record game history', this.code, e.message);
+    }
+  }
+  // One history line per human owner for this finished game (goes to their profile)
+  gameLines(tot = this.gameTotals()) {
+    const top = tot[0]?.points;
+    const logs = this.pointsLog.filter((l) => l.gameNo === this.gameNo);
+    const score = (stage, team) => logs.find((l) => l.stage === stage)?.rows.find((r) => r.team === team)?.score ?? null;
+    const lines = [];
+    for (const m of this.members.values()) {
+      if (m.bot || !m.team) continue;
+      const i = tot.findIndex((x) => x.team === m.team);
+      if (i < 0) continue;
+      const pts = tot[i].points;
+      const best = (this.buys[m.team] || []).reduce((a, b) => (!a || b.price > a.price ? b : a), null);
+      lines.push({
+        uid: m.userId, roomCode: this.code, gameNo: this.gameNo, ts: Date.now(), name: m.name, team: m.team,
+        rank: 1 + tot.filter((x) => x.points > pts).length, of: tot.length, points: pts, champion: pts === top,
+        oracles: this.gameBonus.oracle?.[m.team] || 0,
+        mission: this.missions[m.team] ? !!this.gameBonus.mission?.[m.team] : null,
+        megaScore: score('mega', m.team), finalScore: score('mini', m.team),
+        bestBuy: best ? `${this.catalog.get(best.id)?.name || best.id} (${fmtLakhs(best.price)})` : null,
+        bestBuyPrice: best?.price ?? null,
+      });
+    }
+    return lines;
   }
   // Who beat whom in bidding wars this game: [{ a, b, aWins, bWins }] for the hottest pairs
   rivalries() {
@@ -1538,6 +1567,16 @@ class Room {
     }
     this.emit(this);
     if (save) this.scheduleSave();
+  }
+  // save right away (shutdown)
+  saveNow() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = null;
+    try {
+      store.saveRoom(this.code, this.hostId, this.status, this.settings, this.toJSON(), this.createdAt);
+    } catch (e) {
+      console.error('save failed', this.code, e.message);
+    }
   }
   scheduleSave() {
     if (this._saveTimer) return;

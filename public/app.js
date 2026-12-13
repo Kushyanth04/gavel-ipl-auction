@@ -88,11 +88,18 @@
   });
 
   function toast(text, ok = false) {
+    // the same message twice just keeps the one on screen up longer
+    const same = [...$('#toasts').children].find((x) => x.textContent === text);
+    if (same) {
+      clearTimeout(same._t);
+      same._t = setTimeout(() => same.remove(), 3200);
+      return;
+    }
     const el = document.createElement('div');
     el.className = 'toast' + (ok ? ' ok' : '');
     el.textContent = text;
     $('#toasts').appendChild(el);
-    setTimeout(() => el.remove(), 3200);
+    el._t = setTimeout(() => el.remove(), 3200);
   }
   function confirmBox(title, body, okLabel = 'Confirm', danger = false) {
     return new Promise((resolve) => {
@@ -224,6 +231,13 @@
       if (routeCode() !== res.code) history.replaceState(null, '', `/room/${res.code}`);
       if (voice.rejoin) { voice.rejoin = false; voiceJoin(); }
     } else if (silent) {
+      if (/room not found/i.test(res.error || '')) {
+        // the room is gone for good: say so once and go home instead of retrying
+        localStorage.removeItem('ipl_last');
+        S = null;
+        history.replaceState(null, '', '/');
+        toast('That room has ended. Start a new room or join with a fresh code.');
+      }
       render();
     }
     return res;
@@ -450,6 +464,7 @@
           <label class="field">Room code<input id="codeJ" class="code-input" maxlength="8" placeholder="ABC123" autocapitalize="characters" /></label>
           <button class="btn block big" id="joinBtn">Join room</button></div>`}
       </section>
+      <section class="card pad profile" id="profile"><p class="muted small">Loading your player ID…</p></section>
       <section class="steps">
         <h2>How a game night goes</h2>
         <ol>
@@ -488,6 +503,78 @@
     $('#codeJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
     $('#nameJ').onkeydown = (e) => { if (e.key === 'Enter') $('#joinBtn').click(); };
     if (code) loadSeats(code);
+    loadProfile();
+  }
+
+  // ---------- player profile: an ID + 4-digit PIN, history follows you across phones ----------
+  const SYNC_NOTE = 'Use this ID and PIN on any phone to keep your history synced across devices.';
+  async function loadProfile() {
+    const res = await call('profile:get', { userId }, true);
+    const box = $('#profile');
+    if (!box) return;
+    if (!res.ok) { box.remove(); return; }
+    ui.profile = res;
+    renderProfile();
+  }
+  function profileStats(st) {
+    if (!st || !st.games) return '<p class="muted small">No finished games yet. Your results land here after each verdict.</p>';
+    const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
+    const cells = [
+      ['Games', st.games], ['Titles 🏆', st.wins], ['Avg finish', avg(st.avg_rank)], ['Avg score', avg(st.avg_score)],
+      ['Oracle points', st.oracles], ['Missions', `${st.missions_done}/${st.missions}`],
+    ];
+    return `<div class="pf-stats">${cells.map(([k, v]) => `<div><b>${esc(String(v))}</b><span>${k}</span></div>`).join('')}</div>
+      ${st.favTeam || st.biggestBuy ? `<p class="small muted">${st.favTeam ? `Usually ${esc(st.favTeam)}.` : ''} ${st.biggestBuy ? `Biggest buy: ${esc(st.biggestBuy)}.` : ''}</p>` : ''}`;
+  }
+  function profileHistory(h) {
+    if (!h?.length) return '';
+    const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
+    return `<ul class="pf-hist">${h.map((g) => `<li><span class="pf-rank${g.champion ? ' win' : ''}">${g.champion ? '🏆' : ord(Number(g.rank))}</span>
+      <span><b>${esc(g.team)}</b> in room ${esc(g.room_code)}${Number(g.game_no) > 1 ? ` (game ${g.game_no})` : ''}, ${new Date(Number(g.ts)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+      <small class="muted">${Number(g.points)} pts of ${g.of_teams} teams${g.best_buy ? `, top buy ${esc(g.best_buy)}` : ''}</small></span></li>`).join('')}</ul>`;
+  }
+  function renderProfile() {
+    const box = $('#profile');
+    if (!box || !ui.profile) return;
+    const { profile, stats, history: hist } = ui.profile;
+    if (profile) {
+      box.innerHTML = `<div class="pf-head"><div><h2>Playing as ${esc(profile.handle)}</h2><p class="hint">${SYNC_NOTE}</p></div>
+          <button class="btn sm" id="pfSwitch">Sign in as someone else</button></div>
+        ${profileStats(stats)}${profileHistory(hist)}`;
+      $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderProfile(); };
+      return;
+    }
+    const login = ui.pfMode === 'login';
+    box.innerHTML = `<div class="pf-head"><div><h2>${login ? 'Sign in with your player ID' : 'Save your history'}</h2>
+        <p class="hint">${login ? 'Brings your titles and past games to this phone.' : `You're playing as a guest. Pick a player ID and a 4-digit PIN. ${SYNC_NOTE}`}</p></div></div>
+      ${!login && stats?.games ? profileStats(stats) : ''}
+      <div class="pf-form">
+        <label class="field">Player ID<input id="pfHandle" maxlength="16" placeholder="kush07" autocapitalize="none" autocomplete="username" /></label>
+        <label class="field">PIN<input id="pfPin" maxlength="4" inputmode="numeric" pattern="[0-9]*" type="password" placeholder="4 digits" autocomplete="current-password" /></label>
+        <button class="btn gold" id="pfGo">${login ? 'Sign in' : 'Create ID'}</button>
+      </div>
+      <p class="small muted">${login ? 'New here? <a href="#" id="pfToggle">Create an ID instead</a>. Forgot your PIN? Ask the person who runs Gavel to reset it.' : 'Played before on another phone? <a href="#" id="pfToggle">Sign in</a>.'}</p>`;
+    $('#pfToggle').onclick = (e) => { e.preventDefault(); ui.pfMode = login ? 'create' : 'login'; renderProfile(); };
+    const go = async () => {
+      const handle = $('#pfHandle').value.trim().toLowerCase();
+      const pin = $('#pfPin').value.trim();
+      if (!/^[a-z0-9_]{3,16}$/.test(handle)) return toast('Player IDs are 3 to 16 letters, numbers or _');
+      if (!/^[0-9]{4}$/.test(pin)) return toast('The PIN is 4 digits');
+      if (login) {
+        const res = await call('profile:login', { handle, pin, userId });
+        if (!res.ok) return;
+        localStorage.setItem('ipl_uid', res.uid);
+        if (!localStorage.getItem('ipl_name')) localStorage.setItem('ipl_name', res.name);
+        location.reload();
+      } else {
+        const res = await call('profile:claim', { userId, handle, pin, name: localStorage.getItem('ipl_name') || handle });
+        if (!res.ok) return;
+        toast(`Saved. You're ${res.handle} now.`, true);
+        loadProfile();
+      }
+    };
+    $('#pfGo').onclick = go;
+    $('#pfPin').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   }
   // "Were you playing?" Offline team owners can be reclaimed from any phone or browser
   async function loadSeats(code) {

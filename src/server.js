@@ -103,29 +103,38 @@ function newCode() {
   for (;;) {
     let code = '';
     for (let i = 0; i < 6; i++) code += alphabet[crypto.randomInt(alphabet.length)];
-    if (!rooms.has(code) && !store.roomExists(code)) return code;
+    if (!rooms.has(code)) return code;
   }
 }
 
-function makeRoom(code, hostId) {
-  const room = new Room({ code, hostId, catalog, emit: emitRoom });
+function wire(room) {
   room.fx = fxRoom;
+  // a finished game adds one line per player to their profile history
+  room.onGameFinal = (lines) => store.recordGames(lines);
+  return room;
+}
+function makeRoom(code, hostId) {
+  const room = wire(new Room({ code, hostId, catalog, emit: emitRoom }));
   store.saveRoom(code, hostId, room.status, room.settings, room.toJSON(), room.createdAt);
   rooms.set(code, room);
   return room;
 }
 
-// Restore rooms touched in the last 3 days
-for (const row of store.loadRecentRooms(3 * 24 * 3600 * 1000)) {
-  try {
-    const room = Room.fromJSON(row.code, row.host_id, JSON.parse(row.state_json), catalog, emitRoom);
-    room.fx = fxRoom;
-    rooms.set(row.code, room);
-  } catch (e) {
-    console.error('Could not restore room', row.code, e.message);
+// Bring back rooms touched in the last 3 days (after a restart, before anyone can connect)
+async function restoreRooms() {
+  for (const row of await store.loadRecentRooms(3 * 24 * 3600 * 1000)) {
+    try {
+      const room = wire(Room.fromJSON(row.code, row.host_id, JSON.parse(row.state_json), catalog, emitRoom));
+      rooms.set(row.code, room);
+      if (Date.now() - Number(row.updated_at) < 6 * 3600 * 1000 && room.status !== 'lobby') {
+        room.addChat(null, `⚡ The server restarted, but your game was saved.${room.status === 'auction' ? ' Host: tap Resume to carry on.' : ''}`);
+      }
+    } catch (e) {
+      console.error('Could not restore room', row.code, e.message);
+    }
   }
+  console.log(`Restored ${rooms.size} room(s) from ${store.remote ? 'Turso' : 'the local database'}`);
 }
-console.log(`Restored ${rooms.size} room(s)`);
 
 // ---------- HTTP ----------
 app.use(express.json());
@@ -241,6 +250,53 @@ io.on('connection', (socket) => {
   handle('host:end', () => needRoom().endAuction(userId));
   handle('host:reopen', () => needRoom().backToAuction(userId));
   handle('host:claim', () => needRoom().claimHost(userId));
+
+  // ---------- player profiles (ID + 4-digit PIN, no email) ----------
+  const cleanHandle = (h) => {
+    const s = String(h || '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,16}$/.test(s)) throw new GameError('Player IDs are 3 to 16 letters, numbers or _ (like kush07).');
+    return s;
+  };
+  const cleanPin = (p) => {
+    const s = String(p || '').trim();
+    if (!/^[0-9]{4}$/.test(s)) throw new GameError('The PIN is 4 digits.');
+    return s;
+  };
+  handle('profile:get', async ({ userId: uid }) => {
+    uid = cleanId(uid);
+    const [profile, stats, history] = await Promise.all([store.profileByUid(uid), store.stats(uid), store.history(uid, 10)]);
+    return { profile: profile ? { handle: profile.handle, name: profile.name } : null, stats, history };
+  });
+  handle('profile:claim', async ({ userId: uid, handle: h, pin, name }) => {
+    uid = cleanId(uid);
+    h = cleanHandle(h);
+    pin = cleanPin(pin);
+    if (await store.profileByUid(uid)) throw new GameError('This phone already has a player ID.');
+    if (await store.handleTaken(h)) throw new GameError(`"${h}" is taken. Try another.`);
+    await store.createProfile(h, uid, String(name || h).trim().slice(0, 20) || h, pin);
+    return { handle: h };
+  });
+  const loginFails = new Map(); // handle -> [timestamps], slows down PIN guessing
+  handle('profile:login', async ({ handle: h, pin, userId: guestUid }) => {
+    h = cleanHandle(h);
+    pin = cleanPin(pin);
+    const now = Date.now();
+    const fails = (loginFails.get(h) || []).filter((t) => now - t < 15 * 60000);
+    if (fails.length >= 5) throw new GameError('Too many wrong PINs. Try again in 15 minutes.');
+    const p = await store.checkLogin(h, pin);
+    if (!p) {
+      fails.push(now);
+      loginFails.set(h, fails);
+      throw new GameError('That ID and PIN don\'t match.');
+    }
+    loginFails.delete(h);
+    // this phone's guest games (if it has no ID of its own) join the profile
+    try {
+      const g = cleanId(guestUid);
+      if (!(await store.profileByUid(g))) await store.mergeHistory(g, p.uid);
+    } catch {}
+    return { uid: p.uid, handle: p.handle, name: p.name };
+  });
   handle('host:addBot', () => needRoom().addBot(userId));
   handle('botvote', ({ yes }) => needRoom().voteBot(userId, !!yes));
   handle('set:skipvote', () => needRoom().voteSkipSet(userId));
@@ -318,8 +374,35 @@ setInterval(() => {
   store.purgeOlderThan(14 * 24 * 3600 * 1000);
 }, 10 * 60 * 1000).unref();
 
-server.listen(PORT, () => {
-  console.log(`IPL Auction running on http://localhost:${PORT}`);
-});
+// ---------- safety nets ----------
+// One bad error should never take the whole server (and everyone's game) down
+process.on('uncaughtException', (e) => console.error('Uncaught error (server kept running):', e));
+process.on('unhandledRejection', (e) => console.error('Unhandled promise rejection (server kept running):', e));
+// Render stops the server with SIGTERM on restarts and deploys: save every room first
+let stopping = false;
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${sig}: saving ${rooms.size} room(s) before shutting down`);
+    for (const r of rooms.values()) r.saveNow();
+    await Promise.race([store.flush(), new Promise((res) => setTimeout(res, 8000))]);
+    process.exit(0);
+  });
+}
+
+(async () => {
+  try {
+    await store.init();
+    await restoreRooms();
+  } catch (e) {
+    console.error('Could not load saved rooms, starting empty:', e.message);
+  }
+  // can't open the port: exit so the host restarts us, instead of idling with no server
+  server.once('error', (e) => { console.error('Server could not start:', e.message); process.exit(1); });
+  server.listen(PORT, () => {
+    console.log(`IPL Auction running on http://localhost:${PORT}`);
+  });
+})();
 
 module.exports = { app, server, rooms };

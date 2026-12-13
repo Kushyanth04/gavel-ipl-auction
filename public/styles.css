@@ -129,6 +129,25 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
 .team-tile small { display: block; margin-top: 4px; font: 600 11px/1.2 var(--wide); font-stretch: 100%; letter-spacing: 0; opacity: .85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
 .team-tile.sel { border-color: var(--text); transform: translateY(-2px); box-shadow: 0 10px 22px -8px rgba(0,0,0,.7), 0 0 0 3px rgba(238,240,230,.15); }
 .team-tile.taken { opacity: .3; filter: saturate(.4); cursor: not-allowed; }
+.profile { margin-top: 16px; }
+.pf-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.pf-head h2 { margin-bottom: 0; }
+.pf-form { display: grid; grid-template-columns: 1fr 120px auto; gap: 10px; align-items: end; margin-top: 12px; }
+.pf-form .field { margin: 0; }
+.pf-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 14px 0 6px; }
+.pf-stats div { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
+.pf-stats b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.pf-stats span { color: var(--muted); font-size: 12px; }
+.pf-hist { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.pf-hist li { display: grid; grid-template-columns: 40px 1fr; gap: 10px; align-items: start; }
+.pf-hist small { display: block; }
+.pf-rank { font-weight: 800; text-align: center; padding: 3px 0; border-radius: 8px; border: 1px solid var(--line-2); }
+.pf-rank.win { border-color: rgba(255,182,39,.6); }
+@media (max-width: 640px) {
+  .pf-form { grid-template-columns: 1fr 96px; }
+  .pf-form .btn { grid-column: 1 / -1; }
+  .pf-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .steps { margin-top: 44px; max-width: 760px; }
 .steps h2 { font-size: 28px; margin-bottom: 14px; }
 .steps ol { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 12px; }
@@ -596,3 +615,4 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .mini-count b { font-family: var(--led); color: var(--amber); font-size: 24px; }
 .skipvote { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 22px 0; }
 .pts td.tot b { color: var(--amber); font-size: 17px; }
+.profile a { color: var(--amber); }

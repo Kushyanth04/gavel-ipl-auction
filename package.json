@@ -6,10 +6,11 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node --watch --disable-warning=ExperimentalWarning src/server.js",
-    "test": "node --disable-warning=ExperimentalWarning test/judge.test.js && node --disable-warning=ExperimentalWarning test/sim.js && node --disable-warning=ExperimentalWarning test/bots.test.js && node --disable-warning=ExperimentalWarning test/autobot.test.js"
+    "test": "node --disable-warning=ExperimentalWarning test/judge.test.js && node --disable-warning=ExperimentalWarning test/sim.js && node --disable-warning=ExperimentalWarning test/bots.test.js && node --disable-warning=ExperimentalWarning test/autobot.test.js && node --disable-warning=ExperimentalWarning test/persist.test.js"
   },
   "license": "MIT",
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "express": "^4.22.3",
     "socket.io": "^4.8.4"
   },

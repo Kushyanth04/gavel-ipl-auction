@@ -25,7 +25,8 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **The reveal:** teams are revealed one at a time from last place to first, each with its score, verdict, best and worst buy and bench note. On the final verdict it ends with the **game champion**: most points this game across both verdicts, the mission and Oracle points. Skip any time.
 - **Squads tab** shows each submitted team as Playing XI, Impact subs and Bench.
 - **Skip this set:** any owner can ask to skip the rest of a set; when every human owner has asked, it goes to unsold (the host can still skip on their own).
-- Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused).
+- Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused, the host taps Resume).
+- **Player IDs:** pick an ID and a 4-digit PIN on the home screen and your titles, average finish and past games follow you to any phone. Guests can claim an ID later and keep the games they already played. No email, no passwords to remember.
 
 **After the mega auction**
 - **Trade window vote:** once the mega results are in, every owner votes. If yes beats no, the trade window opens (ties mean no). The host can close the vote early.
@@ -52,7 +53,7 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 
 ## Run it locally
 
-Needs Node 22.13 or newer (uses the built-in `node:sqlite`, so there are no native modules to compile).
+Needs Node 22.13 or newer. Without Turso settings it stores everything in a local SQLite file.
 
 ```bash
 npm install
@@ -72,15 +73,16 @@ It's a single Node process with WebSockets and one SQLite file, so any host that
 3. Add a **Volume** to the service mounted at `/data` (the Dockerfile already sets `DB_PATH=/data/auction.db`).
 4. **Settings → Networking → Generate Domain**, then share `https://<your-app>.up.railway.app`.
 
-### Option B: Render free tier (zero cost, no history)
+### Option B: Render free tier + Turso (zero cost, keeps history)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Kushyanth04/gavel-ipl-auction)
 
 Tap the button, sign in to Render with GitHub, choose the free plan and deploy.
 
 1. Push to GitHub, then in Render choose **New → Blueprint** and point it at the repo (`render.yaml` is included), or create a Docker **Web Service** manually.
-2. Optional: set `METERED_TURN_URL` for voice across networks (see below).
-3. Caveats: the free service sleeps after 15 idle minutes and takes about a minute to wake, and the SQLite file is wiped on every restart or sleep. A live game keeps it awake, so this is fine for a game night; you just lose old rooms.
+2. Render's free disk is wiped on every restart, and Render restarts free services whenever it likes, even mid-game. So keep the data in a free [Turso](https://turso.tech) database: create one (pick the region closest to your Render server), copy its URL and a token, and set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on the Render service. Rooms are saved every couple of seconds and on shutdown, and a restarted server reloads them before anyone reconnects.
+3. Optional: set `METERED_TURN_URL` for voice across networks (see below).
+4. The free service sleeps after 15 idle minutes and takes about a minute to wake. A live game keeps it awake.
 
 ### Any VPS / Docker host
 ```bash
@@ -94,7 +96,9 @@ Put it behind Caddy or Nginx for HTTPS (make sure WebSocket upgrade headers are 
 | Env var | Default | What it does |
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
-| `DB_PATH` | `./data/auction.db` | SQLite file location |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | (none) | Hosted Turso/libSQL database. When set, it's used instead of the local file |
+| `DB_PATH` | `./data/auction.db` | Local SQLite file, used when Turso isn't set |
+| `ROOM_SAVE_MS` | `2000` | At most one save per room this often (always the latest state) |
 | `METERED_TURN_URL` | (none) | Metered Open Relay credentials URL, makes voice work across networks |
 | `CF_TURN_KEY_ID`, `CF_TURN_API_TOKEN` | (none) | Cloudflare TURN key, alternative to Metered |
 | `ICE_SERVERS` | Cloudflare + Google STUN | JSON array of WebRTC ICE servers (advanced) |
@@ -115,7 +119,14 @@ In-room settings (host, in the lobby): no-bid timer, post-bid timer, extra secon
 
 ## Database
 
-SQLite tables: `players` (seeded from `src/data/players.js` on every boot), `rooms` (settings + full room snapshot for crash recovery, including trades and votes), `members`, `purchases` (current owner and price of every player), `lineups`, `game_results` (one row per game and stage: mega / mini). Rooms untouched for 14 days are purged.
+libSQL (Turso in production, a local SQLite file otherwise). Tables:
+
+- `room_snapshots`: the full state of each room (squads, bids, trades, votes, lineups, points). Rooms untouched for 14 days are deleted.
+- `game_results`: the judge's verdict for every game and stage (mega / mini). Kept.
+- `profiles`: player ID, display name, the device id it maps to and a salted scrypt hash of the PIN. Kept.
+- `game_history`: one line per player per finished game (team, finish, points, title, oracle and mission points, scores, biggest buy). Kept. A few hundred bytes a game, so the free 5 GB lasts practically forever.
+
+Forgot PIN: run `node scripts/reset-pin.js <player id> <new pin>` with the same `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` the server uses, then tell them the new PIN.
 
 ## Editing the player pool
 
@@ -159,7 +170,7 @@ The host can add up to 4 bots in the lobby (🤖 Byte Bumrah, Algo Ashwin, Robo 
 
 ```
 src/server.js          Express + Socket.IO, room registry, event handlers
-src/db.js              SQLite schema and persistence (node:sqlite)
+src/db.js              Turso/libSQL persistence: room snapshots, results, player profiles and history
 src/game/room.js       Auction state machine: timers, bids, passes, host controls, lineups
 src/game/sets.js       Builds the auction order (marquee + role sets)
 src/game/lineup.js     XI / impact validation and auto-pick
@@ -170,9 +181,11 @@ public/                Vanilla JS client (no build step)
 test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
 test/judge.test.js     Prompt, reply parser, gap points, guessing game
 test/bots.test.js      1 human + 3 bots, full quick auction
+test/autobot.test.js   automatic bot for small rooms, bot vote, skip-set vote
+test/persist.test.js   restart mid-auction and come back; player IDs, PINs and history
 ```
 
-`npm test` runs all three.
+`npm test` runs them all.
 
 ---
 

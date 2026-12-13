@@ -412,6 +412,14 @@ function bot(name) {
     await sleep(150);
     assert(a.state.me.isHost, 'a took over as host');
   }
+  // a finished game lands in each player's profile history
+  {
+    const store = require('../src/db');
+    await store.flush();
+    const h = await store.history(a.userId, 5);
+    assert(h.length >= 1 && h[0].team === 'CSK' && Number(h[0].of_teams) >= 2, `history line: ${JSON.stringify(h[0])}`);
+    assert(h[0].mega_score != null, 'history has the judge score');
+  }
   console.log('SIM OK');
   for (const x of bots) x.s.close();
   server.close();
