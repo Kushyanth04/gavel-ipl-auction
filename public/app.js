@@ -269,8 +269,9 @@
   function topbar(right = '') {
     return `<div class="topbar"><div class="wordmark">Gavel</div>
       ${S ? `<button class="code-pill" id="copyCode" title="Copy invite link">${S.code}</button>` : ''}
-      <span id="conn"></span><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span><div class="spacer"></div>${right}
-      ${S ? '<button class="btn sm ghost" id="statsBtn" title="Stats">📊</button><button class="btn sm ghost" id="peopleBtn" title="Players, sound, exit">☰</button>' : ''}</div>`;
+      <span id="conn"></span><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span><div class="spacer"></div>
+      ${right ? `<div class="tb-extra">${right}</div>` : ''}
+      ${S ? '<div class="tb-icons"><button class="btn sm ghost" id="statsBtn" title="Stats">📊</button><button class="btn sm ghost" id="peopleBtn" title="Players, sound, exit">☰</button></div>' : ''}</div>`;
   }
   function bindTopbar() {
     $('#copyCode')?.addEventListener('click', share);
@@ -286,7 +287,7 @@
     const id = S.current.id;
     if (ui.alerted.has(id) || !(S.myWishlist || []).includes(id)) return;
     ui.alerted.add(id);
-    navigator.vibrate?.(35);
+    navigator.vibrate?.([200, 100, 200]);
   }
   // ---------- game clock ----------
   const STAGE_NAMES = { 'auction:mega': 'Mega auction', 'building:mega': 'Building XIs', 'judging:mega': 'Judging', 'results:mega': 'Results + vote',

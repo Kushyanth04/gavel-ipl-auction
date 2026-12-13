@@ -667,3 +667,14 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
   .entry2 h2 { font-size: 18px; }
 }
 .acct a, .stats-box a { color: var(--amber); }
+
+/* top bar: icons always visible; on phones the stage info / host button gets its own row */
+.tb-icons { display: flex; gap: 6px; flex-shrink: 0; order: 3; }
+.tb-extra { order: 2; display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+@media (max-width: 640px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .tb-extra { order: 4; flex-basis: 100%; padding-top: 6px; border-top: 1px solid var(--line); }
+  .tb-extra:empty, .tb-extra:has(> span:empty:only-child) { display: none; }
+  .tb-extra #progressTxt { font-size: 12.5px; }
+  .tb-extra .btn { padding: 7px 16px; }
+}
