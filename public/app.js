@@ -269,8 +269,8 @@
   function topbar(right = '') {
     return `<div class="topbar"><div class="wordmark">Gavel</div>
       ${S ? `<button class="code-pill" id="copyCode" title="Copy invite link">${S.code}</button>` : ''}
-      <span id="conn"></span><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span><div class="spacer"></div>
-      ${right ? `<div class="tb-extra">${right}</div>` : ''}
+      <span id="conn"></span><div class="spacer"></div>
+      <div class="tb-extra"><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span>${right}</div>
       ${S ? '<div class="tb-icons"><button class="btn sm ghost" id="statsBtn" title="Stats">📊</button><button class="btn sm ghost" id="peopleBtn" title="Players, sound, exit">☰</button></div>' : ''}</div>`;
   }
   function bindTopbar() {
