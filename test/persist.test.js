@@ -193,6 +193,20 @@ function client(userId) {
     assert(h.state.status === 'lobby' && h.state.gameNo === 1, 'back in the lobby, same game number');
     assert(h.state.me.team === 'CSK' && g2.state.me.team === 'MI', 'teams kept');
     assert(h.state.teams.every((t) => !t.owner || t.purseLeft === 12000), 'full purses');
+    // voice survives exiting to the home screen
+    const vh = await h.call('voice:join');
+    const vg = await g2.call('voice:join');
+    assert(vh.ok && vg.ok && vg.peers.includes(vh.self), 'both in voice');
+    assert((await g2.call('room:leave', { keepVoice: true })).ok, 'exit keeping voice');
+    await sleep(150);
+    assert(h.state.voice.some((v) => v.socketId === vg.self), 'still listed in voice after exit');
+    const relayed = new Promise((res) => g2.s.once('voice:signal', res));
+    h.s.emit('voice:signal', { to: vg.self, data: { sdp: 'x' } });
+    assert((await relayed).from === vh.self, 'signal reaches someone on the home screen');
+    const back = new Promise((res) => h.s.once('voice:signal', res));
+    g2.s.emit('voice:signal', { to: vh.self, data: { sdp: 'y' } });
+    assert((await back).from === vg.self, 'and they can still talk back');
+    assert(!(await g2.call('host:pause')).ok, 'not in the room any more');
     // end the room from inside: everyone is told, room is gone, snapshot deleted
     const ended = new Promise((res) => g2.s.once('room:ended', res));
     assert(!(await g2.call('room:end', { userId: g2.userId, code: rc })).ok, 'only the host ends it');

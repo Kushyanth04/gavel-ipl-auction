@@ -164,8 +164,9 @@ app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'p
 function closeRoom(r, byName) {
   r.closed = true;
   r.dispose();
-  io.to(`room:${r.code}`).emit('room:ended', { by: byName });
+  io.to([`room:${r.code}`, `voice:${r.code}`]).emit('room:ended', { by: byName });
   io.in(`room:${r.code}`).socketsLeave(`room:${r.code}`);
+  io.in(`voice:${r.code}`).socketsLeave(`voice:${r.code}`);
   rooms.delete(r.code);
   store.deleteRoom(r.code);
   console.log(`Room ${r.code} ended by the host`);
@@ -183,6 +184,7 @@ function liveRoom(code) {
 io.on('connection', (socket) => {
   let userId = null;
   let room = null;
+  let voiceRoom = null; // voice can outlive being on the room screen (exit to home keeps talking)
 
   const handle = (event, fn) => {
     socket.on(event, async (payload, ack) => {
@@ -202,6 +204,7 @@ io.on('connection', (socket) => {
     return room;
   };
   const attach = (r, uid, name, claimTeam) => {
+    if (voiceRoom && voiceRoom !== r) { dropVoice(); socket.emit('voice:closed'); }
     if (room && room !== r) {
       room.leaveSocket(userId, socket.id);
       socket.leave(`room:${room.code}`);
@@ -459,43 +462,58 @@ io.on('connection', (socket) => {
   });
   handle('host:endGame', () => needRoom().endGame(userId));
 
-  // voice chat signalling (audio flows peer-to-peer)
-  const inVoice = (sid) => room?.voice?.has(sid);
-  handle('voice:join', () => {
-    const r = needRoom();
+  // voice chat signalling (audio flows peer-to-peer). Voice has its own channel, so someone who
+  // exits to the home screen can keep talking.
+  const inVoice = (sid) => !!voiceRoom?.voice?.has(sid);
+  function dropVoice() {
+    if (!voiceRoom) return;
+    const r = voiceRoom;
+    voiceRoom = null;
+    r.voiceLeave(socket.id);
+    io.to(`voice:${r.code}`).emit('voice:peer-left', { socketId: socket.id });
+    socket.leave(`voice:${r.code}`);
+  }
+  handle('voice:join', ({ code, userId: uid } = {}) => {
+    let r = room;
+    if (!r && code) {
+      // rejoining voice from the home screen after a reconnect
+      uid = cleanId(uid);
+      r = rooms.get(String(code).toUpperCase().trim());
+      if (!r || !r.members.has(uid)) throw new GameError('That room has ended.');
+      userId = uid;
+    }
+    if (!r || !userId) throw new GameError('Join a room first.');
+    if (voiceRoom && voiceRoom !== r) dropVoice();
     const { peers, stale } = r.voiceJoin(userId, socket.id);
     for (const sid of stale) {
-      io.to(`room:${r.code}`).emit('voice:peer-left', { socketId: sid });
+      io.to(`voice:${r.code}`).emit('voice:peer-left', { socketId: sid });
       io.to(sid).emit('voice:kicked');
     }
+    voiceRoom = r;
+    socket.join(`voice:${r.code}`);
     return { peers, self: socket.id };
   });
-  handle('voice:leave', () => {
-    if (!room) return;
-    room.voiceLeave(socket.id);
-    io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
-  });
-  handle('voice:mute', ({ muted }) => room?.voiceMute(socket.id, muted));
+  handle('voice:leave', () => dropVoice());
+  handle('voice:mute', ({ muted }) => voiceRoom?.voiceMute(socket.id, muted));
   socket.on('voice:signal', ({ to, data } = {}) => {
-    if (!room || !inVoice(socket.id) || !inVoice(to)) return;
+    if (!voiceRoom || !inVoice(socket.id) || !inVoice(to)) return;
     io.to(to).emit('voice:signal', { from: socket.id, userId, data });
   });
 
   // Exit to the home screen: the seat and team stay, rejoin any time
-  handle('room:leave', () => {
+  handle('room:leave', ({ keepVoice } = {}) => {
     if (room && userId) {
-      if (inVoice(socket.id)) io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
-      room.leaveSocket(userId, socket.id);
+      const keep = !!keepVoice && voiceRoom === room;
+      if (!keep) dropVoice();
+      room.leaveSocket(userId, socket.id, keep);
       socket.leave(`room:${room.code}`);
     }
     room = null;
     return {};
   });
   socket.on('disconnect', () => {
-    if (room && userId) {
-      if (inVoice(socket.id)) io.to(`room:${room.code}`).emit('voice:peer-left', { socketId: socket.id });
-      room.leaveSocket(userId, socket.id);
-    }
+    dropVoice();
+    if (room && userId) room.leaveSocket(userId, socket.id);
   });
 });
 

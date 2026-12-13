@@ -393,11 +393,13 @@
     };
   }
   async function exitRoom() {
-    await call('room:leave', {}, true);
-    leaveLocal();
+    const keepVoice = voice.on;
+    await call('room:leave', { keepVoice }, true);
+    leaveLocal(keepVoice);
+    if (keepVoice) toast('Still on voice. Tap ✕ on the voice bar to hang up.', true);
   }
-  function leaveLocal() {
-    if (voice.on) voiceLeave(true);
+  function leaveLocal(keepVoice = false) {
+    if (voice.on && !keepVoice) voiceLeave(true);
     S = null;
     prevS = null;
     view = null;
@@ -2456,7 +2458,8 @@
       voice.ice = META.iceServers;
       voice.relay = false;
     }
-    const res = await call('voice:join');
+    voice.code = S?.code || voice.code;
+    const res = await call('voice:join', { code: voice.code, userId });
     voice.joining = false;
     if (!res.ok) { stopStream(); return renderVoice(); }
     voice.on = true;
@@ -2598,19 +2601,33 @@
   });
   socket.on('voice:peer-left', ({ socketId }) => closePeer(socketId));
   socket.on('voice:kicked', () => { voiceLeave(true); toast('You joined voice from another tab.'); });
+  socket.on('voice:closed', () => voiceLeave(true));
   socket.on('connect', () => {
     // socket id changed: rebuild the mesh
     if (voice.on) {
       for (const sid of [...voice.peers.keys()]) closePeer(sid);
       voice.on = false;
       voice.rejoin = true;
+      // on the home screen there's no room rejoin to pick this up, so reconnect voice directly
+      if (!S && voice.code) { voice.rejoin = false; voiceJoin(); }
     }
   });
 
   function renderVoice() {
     const el = $('#voice');
     if (!el) return;
-    if (!S || !S.me) { el.innerHTML = ''; return; }
+    if (!S || !S.me) {
+      // exited to the home screen but still talking
+      if (!voice.on || !voice.code) { el.innerHTML = ''; return; }
+      const n = [...voice.peers.values()].filter((p) => p.pc.connectionState === 'connected').length;
+      el.innerHTML = `<div class="voicebar on"><button class="btn sm ${voice.muted ? 'red' : ''}" id="vMute">${voice.muted ? '🔇 Muted' : '🎤 Live'}</button>
+        <span class="small nowrap">${esc(voice.code)}${n ? ` · ${n} on call` : ''}</span>
+        <button class="btn sm" id="vBack">Back to room</button><button class="btn sm ghost" id="vLeave" title="Leave voice">✕</button></div>`;
+      $('#vMute').onclick = voiceToggleMute;
+      $('#vLeave').onclick = () => voiceLeave();
+      $('#vBack').onclick = () => { const n2 = myName(); if (n2) joinRoom(voice.code, n2); };
+      return;
+    }
     const list = S.voice || [];
     const who = (v) => S.members.find((m) => m.userId === v.userId);
     const chips = list.map((v) => {

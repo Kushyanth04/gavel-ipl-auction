@@ -327,8 +327,8 @@ class Room {
     return this.voice ? [...this.voice.entries()].map(([socketId, v]) => ({ socketId, userId: v.userId, muted: v.muted })) : [];
   }
 
-  leaveSocket(userId, socketId) {
-    this.voiceLeave(socketId);
+  leaveSocket(userId, socketId, keepVoice = false) {
+    if (!keepVoice) this.voiceLeave(socketId);
     const m = this.members.get(userId);
     if (!m) return;
     m.sockets.delete(socketId);

@@ -678,3 +678,4 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
   .tb-extra #progressTxt { font-size: 12.5px; }
   .tb-extra .btn { padding: 7px 16px; }
 }
+.nowrap { white-space: nowrap; }
