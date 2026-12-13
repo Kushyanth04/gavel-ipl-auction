@@ -616,3 +616,5 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .skipvote { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 22px 0; }
 .pts td.tot b { color: var(--amber); font-size: 17px; }
 .profile a { color: var(--amber); }
+.alert-toggle { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin: 6px 0 10px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; }
+.alert-toggle input { width: 20px; height: 20px; accent-color: var(--amber); }

@@ -411,6 +411,22 @@ function bot(name) {
     assert((await a.call('host:claim')).ok, 'take over after 30s');
     await sleep(150);
     assert(a.state.me.isHost, 'a took over as host');
+    // b comes back: host goes back to b
+    const b2 = bot('Ravi');
+    await sleep(100);
+    assert((await b2.call('room:join', { code: a.state.code, userId: bId, name: 'Ravi' })).ok, 'b rejoins');
+    await sleep(150);
+    assert(b2.state.me.isHost && !a.state.me.isHost, 'returning host gets it back');
+    // a host who hands over on purpose doesn't take it back on return
+    assert((await b2.call('host:transfer', { to: a.state.me.userId })).ok, 'hand over on purpose');
+    b2.s.close();
+    await sleep(150);
+    const b3 = bot('Ravi');
+    await sleep(100);
+    await b3.call('room:join', { code: a.state.code, userId: bId, name: 'Ravi' });
+    await sleep(150);
+    assert(a.state.me.isHost && !b3.state.me.isHost, 'voluntary hand-over sticks');
+    b3.s.close();
   }
   // a finished game lands in each player's profile history
   {

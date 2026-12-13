@@ -22,24 +22,49 @@ const roleKey = (p) => (p.role === 'BOWL' ? (p.bowlType === 'P' ? 'PACE' : 'SPIN
 const between = (rnd, a, b) => a + rnd() * (b - a);
 
 // Private maximum (lakhs) this bot would pay for `player` right now. 0 = not interested.
-function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random }) {
+// progress: share of this auction's players already seen (0 at the start, 1 = no pacing, e.g. the
+// accelerated round or mini auction). lotsLeft: players still to come. isMarquee/marqueeBuys: the
+// opening set of big names and how many of those this bot already owns.
+function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random, progress = 1, lotsLeft = Infinity, isMarquee = false, marqueeBuys = 0 }) {
   if (stats.count >= Math.min(wantSize, settings.maxSquad)) return 0;
   if (player.overseas && stats.overseas >= settings.maxOverseas) return 0;
-  let v = fairPrice(player.rating);
   const r = player.rating;
+  const key = roleKey(player);
+  const have = squadPlayers.filter((p) => roleKey(p) === key).length;
+  const target = TARGETS[key];
+  const short = Math.max(0, settings.minSquad - stats.count);
+  const urgent = short > 0 && lotsLeft <= short * 3; // running out of players: take what comes
+
+  // 1. Interested at all? Bots skip plenty of players, so they don't chase everyone in the first set.
+  if (!urgent) {
+    if (isMarquee && marqueeBuys >= (personality === 'star' ? 2 : 1)) return 0;
+    // squad slots are paced too, so there's room left for good players in later sets
+    if (progress < 1 && stats.count >= Math.ceil(wantSize * Math.min(1, 0.3 + progress))) return 0;
+    let chance = personality === 'star' ? (r >= 86 ? 0.85 : r >= 78 ? 0.55 : 0.35)
+      : personality === 'moneyball' ? (r >= 88 ? 0.3 : 0.5)
+        : personality === 'wildcard' ? 0.5 : 0.6;
+    if (r < 74 && progress < 0.6) chance *= 0.45; // early on, save squad slots for better players
+    if (progress < 1 && progress > 0.3 && stats.purseLeft > settings.purse * (1 - progress) * 1.2) chance += 0.2; // money to spend
+    if (have === 0) chance += 0.25;
+    else if (have >= target) chance *= 0.5;
+    if (rnd() > Math.min(0.95, chance)) return 0;
+  }
+  let v = fairPrice(r);
+  // sitting on more purse than the auction's pace needs (later sets): spend up
+  if (progress < 1) {
+    const rich = stats.purseLeft / Math.max(1, settings.purse * (1 - progress));
+    if (rich > 1) v *= Math.min(2.2, rich ** 2);
+  }
 
   // personality
   if (personality === 'star') v *= r >= 86 ? between(rnd, 1.35, 1.7) : r >= 78 ? 1.05 : 0.55;
   else if (personality === 'moneyball') v *= r >= 88 ? 0.7 : r >= 72 ? 0.95 : 0.8;
   else if (personality === 'wildcard') v *= rnd() < 0.08 ? between(rnd, 1.8, 2.6) : between(rnd, 0.45, 1.25);
 
-  // nobody can read it: +/- 25%
-  v *= between(rnd, 0.75, 1.25);
+  // nobody can read where it stops
+  v *= between(rnd, 0.6, 1.25);
 
   // squad needs
-  const key = roleKey(player);
-  const have = squadPlayers.filter((p) => roleKey(p) === key).length;
-  const target = TARGETS[key];
   if (have >= target + 1) v *= 0.2;
   else if (have >= target) v *= 0.45;
   else if (have === 0 && (key === 'WK' || key === 'SPIN')) v *= 1.25;
@@ -51,6 +76,11 @@ function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantS
   const capShare = personality === 'star' ? 0.55 : personality === 'moneyball' ? 0.3 : 0.4;
   const hardCap = Math.max(perSlot * (personality === 'star' ? 4 : 2.6), 0);
   v = Math.min(v, stats.purseLeft * capShare, hardCap || v);
+  // 2. Pace: can't have spent much more of the purse than the share of the auction that's gone by
+  if (progress < 1 && !urgent) {
+    const envelope = settings.purse * Math.min(1, (personality === 'star' ? 0.3 : 0.2) + progress);
+    v = Math.min(v, envelope - (settings.purse - stats.purseLeft));
+  }
   v = Math.floor(v);
   return v >= (player.basePrice || 0) ? v : 0;
 }

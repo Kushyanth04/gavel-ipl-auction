@@ -11,6 +11,7 @@ const AUTO_BOT = process.env.AUTO_BOT !== '0'; // small rooms get a bot, mid-siz
 const BOT_VOTE_MS = Number(process.env.BOT_VOTE_MS || 15000);
 const MINI_COUNTDOWN_MS = Number(process.env.MINI_COUNTDOWN_MS || 3000);
 const HOST_CLAIM_MS = 30000; // host offline this long -> anyone can take over
+const HOST_AUTO_MS = 60000; // ...and after this long it hands over by itself
 const HOST_CLAIM_JUDGING_MS = 10 * 60000; // ...but while the host is away fetching the AI verdict, wait much longer
 
 const MAX_CHAT = 80;
@@ -201,7 +202,14 @@ class Room {
         continue;
       }
       if (!(t in c.botMax)) {
-        c.botMax[t] = bots.botMaxPrice({ personality: m.personality, player, squadPlayers: this.squadPlayers(t), stats, settings: this.settings, wantSize: m.wantSize });
+        const pace = this.stage === 'mega' && this.round === 'main' && this.totalInPool > 0;
+        c.botMax[t] = bots.botMaxPrice({
+          personality: m.personality, player, squadPlayers: this.squadPlayers(t), stats, settings: this.settings, wantSize: m.wantSize,
+          progress: pace ? (this.totalInPool - this.queue.length - 1) / this.totalInPool : 1,
+          lotsLeft: this.queue.length + 1,
+          isMarquee: c.set === 'Marquee',
+          marqueeBuys: (this.buys[t] || []).filter((b) => b.set === 'Marquee' && b.stage === this.stage).length,
+        });
       }
       const wants = c.botMax[t] >= min && !this.canAfford(t, min, player);
       const token = c.token;
@@ -216,7 +224,9 @@ class Room {
         try {
           if (wants) {
             const next = this.minNextBid();
-            const jump = vsBot ? Math.round((next * 1.15) / 5) * 5 : next;
+            // now and then a jump bid against a human, to rattle them
+            const scare = !vsBot && Math.random() < 0.12 && cur.botMax[t] >= next * 1.3;
+            const jump = vsBot || scare ? Math.round((next * (scare ? 1.2 : 1.15)) / 5) * 5 : next;
             this.bid(m.userId, Math.max(next, Math.min(cur.botMax[t], jump, next + 1000)));
           } else this.pass(m.userId);
         } catch { /* lot moved on */ }
@@ -283,6 +293,10 @@ class Room {
       clearTimeout(this._hostTimer);
       this._hostTimer = null;
     }
+    // the original host is back: hand it back (not mid-verdict, when the stand-in may be pasting the answer)
+    if (userId === this.homeHost && userId !== this.hostId && !m.bot && this.status !== 'judging') {
+      this.transferHost(userId, false, `${m.name} is back and is the host again.`);
+    }
     store.saveMember(this.code, m);
     this.touch();
     return m;
@@ -318,7 +332,7 @@ class Room {
     m.sockets.delete(socketId);
     if (m.sockets.size === 0) m.offlineSince = Date.now();
     if (userId === this.hostId && m.sockets.size === 0 && !this._hostTimer) {
-      // Hand host over if the host stays offline for 2 minutes (not while they're fetching the verdict)
+      // Hand host over if the host stays offline for a minute (not while they're fetching the verdict)
       const check = () => {
         this._hostTimer = null;
         const host = this.members.get(this.hostId);
@@ -328,9 +342,9 @@ class Room {
           return;
         }
         const next = [...this.members.values()].find((x) => x.sockets.size > 0);
-        if (next) this.transferHost(next.userId, true);
+        if (next) this.transferHost(next.userId, true, null, true);
       };
-      this._hostTimer = setTimeout(check, 120000);
+      this._hostTimer = setTimeout(check, HOST_AUTO_MS);
     }
     this.touch(false);
   }
@@ -344,18 +358,21 @@ class Room {
       throw new GameError(`${host.name} is getting the AI verdict in another app, so they show as offline. Give them a few minutes.`);
     }
     if (host && (host.sockets.size > 0 || away < HOST_CLAIM_MS)) throw new GameError(`${host.name} is still the host. You can take over if they're offline for ${HOST_CLAIM_MS / 1000}s.`);
-    this.transferHost(me.userId, false, `${me.name} took over as host (${host?.name || 'the host'} went offline).`);
+    this.transferHost(me.userId, false, `${me.name} took over as host (${host?.name || 'the host'} went offline). ${host?.name || 'They'} get${host ? 's' : ''} it back on return.`, true);
   }
-  transferHost(toUserId, auto = false, message = null) {
+  // away: the host dropped off, so they get it back when they return. A handed-over host doesn't.
+  transferHost(toUserId, auto = false, message = null, away = false) {
     const to = this.members.get(toUserId);
     if (!to) throw new GameError('That player is not in the room.');
     if (to.bot) throw new GameError('Bots cannot be the host.');
     const old = this.members.get(this.hostId);
+    this.homeHost = away ? this.homeHost || old?.userId || null : null;
+    if (this.homeHost === toUserId) this.homeHost = null;
     if (old) old.isHost = false;
     to.isHost = true;
     this.hostId = toUserId;
     for (const m of this.members.values()) store.saveMember(this.code, m);
-    this.addChat(null, message || `${to.name} is now the host${auto ? ' (previous host went offline)' : ''}.`);
+    this.addChat(null, message || `${to.name} is now the host${auto ? ` (${old?.name || 'the previous host'} went offline, and gets it back on return)` : ''}.`);
     this.touch();
   }
   pickTeam(userId, team) {
@@ -1599,7 +1616,7 @@ class Room {
       released: this.released, releasedFrom: this.releasedFrom, offers: this.offers, tradeReady: this.tradeReady,
       final: this.final, ended: this.ended, history: this.history, offerSeq: this._offerSeq,
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
-      botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, trophies: this.trophies, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
+      botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, trophies: this.trophies, homeHost: this.homeHost || null, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
       missionsScored: this.missionsScored, missionPts: this.missionPts, oraclePts: this.oraclePts, gameBonus: this.gameBonus, skipVote: this.skipVote || null, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
@@ -1617,7 +1634,7 @@ class Room {
       tradeReady: data.tradeReady || {}, final: !!data.final, ended: !!data.ended, history: data.history || [],
       _offerSeq: data.offerSeq || 1, clockMarks: data.clockMarks || [], _lastStatus: data.status, _lastStage: data.stage,
       points: data.points || {}, pointsLog: data.pointsLog || [], rtmCards: data.rtmCards || {},
-      botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, trophies: data.trophies || {}, missions: data.missions || {}, buys: data.buys || {},
+      botVote: data.botVote || null, startsAt: data.startsAt || null, quiz: data.quiz || null, oracles: data.oracles || {}, trophies: data.trophies || {}, homeHost: data.homeHost || null, missions: data.missions || {}, buys: data.buys || {},
       megaPurseLeft: data.megaPurseLeft || {}, missionsScored: !!data.missionsScored, missionPts: data.missionPts || {}, oraclePts: data.oraclePts || {},
       gameBonus: data.gameBonus || { mission: {}, oracle: {} }, skipVote: data.skipVote || null,
       maxSale: data.maxSale || 0, commentFlags: data.commentFlags || {}, judgeStatus: data.judgeStatus || null, _lineupsBefore: data.lineupsBefore || null,
@@ -1688,7 +1705,9 @@ class Room {
       log: this.log.slice(0, 60),
       chat: this.chat.slice(-50),
       myWishlist: myTeam ? this.wishlists[myTeam] || [] : [],
-      wishCounts: ['auction', 'trading'].includes(this.status) ? this.wishCounts() : {},
+      // who-wants-whom stays secret in the live auction; counts only show once stars decide what comes back
+      wishCounts: this.status === 'trading' || (this.status === 'auction' && this.round === 'accelerated') ? this.wishCounts() : {},
+      starredTotal: ['auction', 'trading'].includes(this.status) ? Object.keys(this.wishCounts()).length : 0,
       myLineup: myTeam ? this.lineups[myTeam] || null : null,
       result: this.status === 'results' ? this.result : null,
       judgeError: this.judgeError,

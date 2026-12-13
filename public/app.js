@@ -69,6 +69,8 @@
     draft: null,
     draftSig: null,
     muted: localStorage.getItem('ipl_muted') === '1',
+    starAlert: localStorage.getItem('ipl_staralert') === '1', // off unless the player turns it on
+    alerted: new Set(),
     joining: false,
   };
   const userId = localStorage.getItem('ipl_uid') || (() => {
@@ -174,6 +176,7 @@
     else if (S.myMission && !ui.misShown) { ui.misShown = true; setTimeout(missionIntro, 400); }
     // never let the mission pop-up cover a live player
     if (S.current && $('.mission-modal')) $('#modal-root').innerHTML = '';
+    starAlertCheck();
     renderVoice();
     renderReactBar();
     renderSeatBanner();
@@ -273,6 +276,25 @@
       localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
       e.currentTarget.textContent = ui.muted ? '🔇' : '🔊';
     });
+  }
+  // ---------- starred-player alert (personal, opt-in) ----------
+  function starAlertCheck() {
+    if (!ui.starAlert || S?.status !== 'auction' || !S.me?.team) return;
+    const key = `${S.gameNo}:${S.stage}:${S.round}`; // a star coming back in a later round buzzes again
+    if (ui.alertKey !== key) { ui.alertKey = key; ui.alerted = new Set(); }
+    const mine = S.myWishlist || [];
+    const ping = (id, when) => {
+      if (ui.alerted.has(id) || !mine.includes(id)) return false;
+      ui.alerted.add(id);
+      navigator.vibrate?.([80, 60, 80]);
+      tone(880, 0.12, 'sine', 0.1);
+      tone(1320, 0.16, 'sine', 0.1, 0.12);
+      toast(`★ ${P.get(id)?.name || 'Your starred player'} is ${when}`, true);
+      return true;
+    };
+    if (S.current && ping(S.current.id, 'up now')) return;
+    const next = S.upcoming?.[0];
+    if (next) ping(next.id, 'up next');
   }
   // ---------- game clock ----------
   const STAGE_NAMES = { 'auction:mega': 'Mega auction', 'building:mega': 'Building XIs', 'judging:mega': 'Judging', 'results:mega': 'Results + vote',
@@ -857,6 +879,13 @@
       };
     }
     body.onclick = (e) => {
+      if (e.target.id === 'starAlert') {
+        ui.starAlert = e.target.checked;
+        localStorage.setItem('ipl_staralert', ui.starAlert ? '1' : '0');
+        toast(ui.starAlert ? 'Your phone will buzz when one of your ★ players is next.' : 'Starred-player alerts off.', ui.starAlert);
+        if (ui.starAlert) starAlertCheck();
+        return;
+      }
       if (e.target.closest('[data-more]')) { ui.poolLimit = (ui.poolLimit || 120) + 150; return renderPoolList(); }
       const b = e.target.closest('[data-wish]');
       if (b && !b.disabled) call('wish:toggle', { playerId: Number(b.dataset.wish) });
@@ -882,7 +911,10 @@
     } else if (S.status === 'trading') {
       html += `<p class="small muted">Star players you want in the mini auction. If the host picks "released + starred", only those come up.</p>`;
     } else if (S.status === 'auction') {
-      html += `<p class="small muted">★ = you want this player. An accelerated round brings back starred players first, then a top-up set of unsold Indians in every role.</p>`;
+      html += `<p class="small muted">★ = you want this player. Only you see your stars. An accelerated round brings back starred players first, then a top-up set of unsold Indians in every role.</p>`;
+    }
+    if (S.status === 'auction' && S.me?.team) {
+      html += `<label class="alert-toggle"><input type="checkbox" id="starAlert" ${ui.starAlert ? 'checked' : ''} /><span>Buzz me when one of my ★ players is up next</span></label>`;
     }
     const up = src.upcoming.filter((u) => ok(u.id));
     if (up.length) html += `<div class="section-title">Up next</div><div class="plist">${up.map((u) => prow(u.id, ` · ${esc(u.set)}`)).join('')}</div>`;
@@ -1050,7 +1082,7 @@
     const me = S.teams.find((t) => t.code === S.me.team);
     let html = '';
     if (!c) {
-      const wished = Object.keys(S.wishCounts || {}).length;
+      const wished = S.starredTotal || 0;
       const bv = S.botVote;
       if (bv) {
         const canVote = S.me.team && S.teams.find((t) => t.code === S.me.team)?.owner && !S.teams.find((t) => t.code === S.me.team)?.owner?.bot;
@@ -1212,7 +1244,7 @@
         if (!ok) return;
       }
       if (h === 'accelerate') {
-        const n = Object.keys(S.wishCounts || {}).length;
+        const n = S.starredTotal || 0;
         const ok = await confirmBox('Start accelerated round?', `Only the ${n} starred player${n === 1 ? '' : 's'} (from the remaining pool and unsold list) will come up. Everyone else is skipped.`, 'Start');
         if (!ok) return;
       }
