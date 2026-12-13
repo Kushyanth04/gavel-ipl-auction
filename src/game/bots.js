@@ -25,7 +25,7 @@ const between = (rnd, a, b) => a + rnd() * (b - a);
 // progress: share of this auction's players already seen (0 at the start, 1 = no pacing, e.g. the
 // accelerated round or mini auction). lotsLeft: players still to come. isMarquee/marqueeBuys: the
 // opening set of big names and how many of those this bot already owns.
-function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random, progress = 1, lotsLeft = Infinity, isMarquee = false, marqueeBuys = 0 }) {
+function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random, progress = 1, lotsLeft = Infinity, isMarquee = false, marqueeBuys = 0, marqueeCap = null }) {
   if (stats.count >= Math.min(wantSize, settings.maxSquad)) return 0;
   if (player.overseas && stats.overseas >= settings.maxOverseas) return 0;
   const r = player.rating;
@@ -37,7 +37,7 @@ function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantS
 
   // 1. Interested at all? Bots skip plenty of players, so they don't chase everyone in the first set.
   if (!urgent) {
-    if (isMarquee && marqueeBuys >= (personality === 'star' ? 2 : 1)) return 0;
+    if (isMarquee && marqueeBuys >= (marqueeCap ?? (personality === 'star' ? 2 : 1))) return 0;
     // squad slots are paced too, so there's room left for good players in later sets
     if (progress < 1 && stats.count >= Math.ceil(wantSize * Math.min(1, 0.3 + progress))) return 0;
     let chance = personality === 'star' ? (r >= 86 ? 0.85 : r >= 78 ? 0.55 : 0.35)
@@ -85,6 +85,14 @@ function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantS
   return v >= (player.basePrice || 0) ? v : 0;
 }
 
+// How many marquee names this bot will buy: its own secret 1-3 (stars lean high, Moneyball low)
+function botMarqueeCap(personality, rnd = Math.random) {
+  const x = rnd();
+  if (personality === 'star') return x < 0.4 ? 2 : 3;
+  if (personality === 'moneyball') return x < 0.6 ? 1 : 2;
+  return x < 0.4 ? 1 : x < 0.8 ? 2 : 3;
+}
+
 // How many players this bot wants before it says it's done
 function botWantSize(personality, settings, rnd = Math.random) {
   const lo = settings.minSquad;
@@ -100,4 +108,4 @@ function botAcceptsTrade({ givePlayers, getPlayers, cashToBot }) {
   return gain > loss * 1.15 + 25;
 }
 
-module.exports = { MAX_BOTS, BOT_NAMES, PERSONALITIES, PERSONALITY_KEYS, botMaxPrice, botWantSize, botAcceptsTrade, roleKey };
+module.exports = { MAX_BOTS, BOT_NAMES, PERSONALITIES, PERSONALITY_KEYS, botMaxPrice, botMarqueeCap, botWantSize, botAcceptsTrade, roleKey };

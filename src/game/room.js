@@ -194,6 +194,7 @@ class Room {
       if (this.done[t] || c.bid?.team === t || c.passes.includes(t)) continue;
       const stats = this.teamStats(t);
       m.wantSize = m.wantSize || bots.botWantSize(m.personality, this.settings);
+      m.marqueeCap = m.marqueeCap || bots.botMarqueeCap(m.personality);
       if (stats.count >= m.wantSize || stats.purseLeft < 60) {
         this.done[t] = true;
         this.addChat(null, `${m.name} is done buying.`);
@@ -209,6 +210,7 @@ class Room {
           lotsLeft: this.queue.length + 1,
           isMarquee: c.set === 'Marquee',
           marqueeBuys: (this.buys[t] || []).filter((b) => b.set === 'Marquee' && b.stage === this.stage).length,
+          marqueeCap: m.marqueeCap,
         });
       }
       const wants = c.botMax[t] >= min && !this.canAfford(t, min, player);
@@ -217,7 +219,7 @@ class Room {
       // against another bot, bid faster and in bigger jumps so bot-vs-bot wars don't drag on;
       // against a human, normal steps with a human-like pause
       const vsBot = !!(c.bid && this.botOf(c.bid.team));
-      const delay = BOT_PACE * (wants ? (vsBot ? 450 + Math.random() * 600 : 900 + Math.random() * 1700) : 350 + Math.random() * 700);
+      const delay = BOT_PACE * (wants ? (vsBot ? 450 + Math.random() * 600 : 600 + Math.random() * 1200) : 350 + Math.random() * 700);
       this._botTimers.set(t, setTimeout(() => {
         const cur = this.current;
         if (!cur || cur.token !== token || cur.phase !== 'bidding' || this.paused || (cur.bidCount || 0) !== bids) return;
