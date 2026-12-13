@@ -227,7 +227,7 @@ class Room {
             // now and then a jump bid against a human, to rattle them
             const scare = !vsBot && Math.random() < 0.12 && cur.botMax[t] >= next * 1.3;
             const jump = vsBot || scare ? Math.round((next * (scare ? 1.2 : 1.15)) / 5) * 5 : next;
-            this.bid(m.userId, Math.max(next, Math.min(cur.botMax[t], jump, next + 1000)));
+            this.bid(m.userId, Math.max(next, Math.min(cur.botMax[t], jump, next + 100)));
           } else this.pass(m.userId);
         } catch { /* lot moved on */ }
       }, delay));
@@ -571,7 +571,7 @@ class Room {
     amount = Math.round(Number(amount));
     if (!Number.isFinite(amount) || amount < min) throw new GameError(`Price moved. Next bid is ${fmtLakhs(min)}.`);
     if (amount % 5 !== 0) throw new GameError('Bids go in steps of ₹5 L.');
-    if (amount > min + 1000) throw new GameError('That jump is too big (max +₹10 Cr).');
+    if (amount > min + 100) throw new GameError('The biggest jump is ₹1 Cr above the next bid.');
     const p = this.catalog.get(c.id);
     const why = this.canAfford(team, amount, p);
     if (why) throw new GameError(why);
@@ -1493,6 +1493,7 @@ class Room {
     const top = tot[0]?.points;
     const logs = this.pointsLog.filter((l) => l.gameNo === this.gameNo);
     const score = (stage, team) => logs.find((l) => l.stage === stage)?.rows.find((r) => r.team === team)?.score ?? null;
+    const pts1 = (stage, team) => logs.find((l) => l.stage === stage)?.rows.find((r) => r.team === team)?.pts ?? null;
     const lines = [];
     for (const m of this.members.values()) {
       if (m.bot || !m.team) continue;
@@ -1508,6 +1509,8 @@ class Room {
         megaScore: score('mega', m.team), finalScore: score('mini', m.team),
         bestBuy: best ? `${this.catalog.get(best.id)?.name || best.id} (${fmtLakhs(best.price)})` : null,
         bestBuyPrice: best?.price ?? null,
+        megaPoints: pts1('mega', m.team), finalPoints: pts1('mini', m.team),
+        missionText: this.missions[m.team] ? this.missionFor(m.team)?.text || null : null,
       });
     }
     return lines;

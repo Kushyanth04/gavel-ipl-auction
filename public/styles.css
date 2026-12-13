@@ -138,7 +138,26 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
 .pf-stats div { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
 .pf-stats b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .pf-stats span { color: var(--muted); font-size: 12px; }
-.pf-hist { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.pf-hist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.pf-sub { font-size: 18px; margin: 18px 0 6px; }
+.pf-day { margin-top: 12px; }
+.pf-day-head { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.pf-day-head span { color: var(--muted); }
+.pf-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.pf-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); }
+.pf-badge.ok { border-color: rgba(255,182,39,.55); }
+.pf-badge.no { color: var(--muted); }
+.pf-group { border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.pf-group summary { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; }
+.pf-group summary::-webkit-details-marker { display: none; }
+.table-wrap { overflow-x: auto; margin-top: 10px; }
+.gboard { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.gboard th, .gboard td { padding: 6px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+.gboard th:nth-child(2), .gboard td:nth-child(2) { text-align: left; }
+.gboard th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.gboard tr.me td { color: var(--amber); }
+.gform { grid-template-columns: 1fr auto; }
+.gcode { letter-spacing: 1px; }
 .pf-hist li { display: grid; grid-template-columns: 40px 1fr; gap: 10px; align-items: start; }
 .pf-hist small { display: block; }
 .pf-rank { font-weight: 800; text-align: center; padding: 3px 0; border-radius: 8px; border: 1px solid var(--line-2); }
@@ -146,6 +165,8 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
 @media (max-width: 640px) {
   .pf-form { grid-template-columns: 1fr 96px; }
   .pf-form .btn { grid-column: 1 / -1; }
+  .pf-form.gform { grid-template-columns: 1fr auto; }
+  .pf-form.gform .btn { grid-column: auto; }
   .pf-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .steps { margin-top: 44px; max-width: 760px; }
@@ -204,7 +225,7 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
 .going { font: 800 17px/1 var(--wide); font-stretch: 75%; color: var(--amber); animation: blink 1s infinite; white-space: nowrap; }
 .bid-actions { padding: 14px 18px 18px; display: grid; gap: 9px; }
 .bid-main { font: 900 24px/1 var(--wide); font-stretch: 80%; padding: 18px; border-radius: 16px; letter-spacing: .01em; }
-.bid-jumps { display: grid; grid-template-columns: repeat(3, 1fr) 1.2fr; gap: 8px; }
+.bid-jumps { display: grid; grid-template-columns: repeat(2, 1fr) 1.2fr; gap: 8px; }
 .block-msg { font-size: 13px; color: #FF9AA6; text-align: center; }
 .result-banner {
   margin: 8px 18px 18px; padding: 26px; text-align: center; border-radius: 18px;
@@ -364,7 +385,6 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
   .bidline { margin: 8px 12px 0; padding: 14px 16px; }
   .bid-actions { padding: 12px; }
   .bid-jumps { grid-template-columns: repeat(3, 1fr); }
-  .bid-jumps #passBtn { grid-column: 1 / -1; }
   .hostbar .btn.sm { padding: 6px 10px; font-size: 12.5px; }
   .auction .col-teams { order: 1; }
   .auction .col-tabs { order: 2; }
@@ -616,5 +636,4 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .skipvote { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 22px 0; }
 .pts td.tot b { color: var(--amber); font-size: 17px; }
 .profile a { color: var(--amber); }
-.alert-toggle { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin: 6px 0 10px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; }
-.alert-toggle input { width: 20px; height: 20px; accent-color: var(--amber); }
+.chip.mystar { border-color: var(--amber); color: var(--amber); }

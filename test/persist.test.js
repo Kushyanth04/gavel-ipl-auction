@@ -40,6 +40,15 @@ function client(userId) {
 }
 
 (async () => {
+  // the live database already has the first version of game_history: start from that
+  {
+    const { createClient } = require('@libsql/client');
+    const c = createClient({ url: `file:${DB_PATH}` });
+    await c.execute(`CREATE TABLE game_history (uid TEXT NOT NULL, room_code TEXT NOT NULL, game_no INTEGER NOT NULL, ts INTEGER NOT NULL, name TEXT NOT NULL,
+      team TEXT NOT NULL, rank INTEGER NOT NULL, of_teams INTEGER NOT NULL, points REAL NOT NULL, champion INTEGER NOT NULL, oracles INTEGER NOT NULL,
+      mission INTEGER, mega_score INTEGER, final_score INTEGER, best_buy TEXT, best_buy_price INTEGER, PRIMARY KEY (uid, room_code, game_no))`);
+    c.close();
+  }
   // ---------- first server: a live auction ----------
   let srv = await startServer();
   let a = await client('persist_host_000001');
@@ -102,7 +111,7 @@ function client(userId) {
   const store = require('../src/db');
   await store.init();
   store.recordGames([
-    { uid: 'persist_host_000001', roomCode: code, gameNo: 1, ts: Date.now(), name: 'Kush', team: 'CSK', rank: 1, of: 2, points: 10, champion: true, oracles: 2, mission: true, megaScore: 81, finalScore: 84, bestBuy: 'Jasprit Bumrah (₹18 Cr)', bestBuyPrice: 1800 },
+    { uid: 'persist_host_000001', roomCode: code, gameNo: 1, ts: Date.now(), name: 'Kush', team: 'CSK', rank: 1, of: 2, points: 10, champion: true, oracles: 2, mission: true, megaScore: 81, finalScore: 84, bestBuy: 'Jasprit Bumrah (₹18 Cr)', bestBuyPrice: 1800, megaPoints: 5, finalPoints: 5, missionText: 'Sign a wicketkeeper for ₹10 Cr or more.' },
     { uid: 'persist_phone2_00003', roomCode: 'OLDGM1', gameNo: 1, ts: Date.now() - 1000, name: 'Kush', team: 'RCB', rank: 2, of: 4, points: 7, champion: false, oracles: 0, mission: null, megaScore: 70, finalScore: null, bestBuy: null, bestBuyPrice: null },
   ]);
   await store.flush();
@@ -115,7 +124,39 @@ function client(userId) {
   const guest = await a.call('profile:get', { userId: 'persist_nobody_0004' });
   assert(guest.ok && guest.profile === null && Number(guest.stats.games) === 0, 'guest has empty profile');
 
-  a.s.close(); phone2.s.close();
+  assert(g.history[0].mission_text?.includes('wicketkeeper') && Number(g.history[0].mega_points) === 5, 'round points + mission text stored');
+
+  // stats card of someone in the room
+  const peek = await a.call('profile:peek', { targetUserId: 'persist_guest_00002' });
+  assert(peek.ok && peek.name === 'Ravi' && peek.profile === null, `peek a guest: ${peek.error}`);
+  const peekMe = await a.call('profile:peek', { targetUserId: 'persist_host_000001' });
+  assert(peekMe.ok && peekMe.profile.handle === 'kush07' && peekMe.history.length === 2, 'peek with history');
+  assert(!(await a.call('profile:peek', { targetUserId: 'not_in_room_0001' })).ok, 'only people in the room');
+
+  // groups
+  r = await a.call('group:create', { userId: 'persist_host_000001', name: 'Sunday Crew' });
+  assert(r.ok && /^[A-Z0-9]{6}$/.test(r.code), `group create: ${r.error}`);
+  const gc = r.code;
+  const ravi = await client('persist_guest_00002');
+  assert(!(await ravi.call('group:join', { userId: ravi.userId, code: gc })).ok, 'guests need a player ID for groups');
+  assert((await ravi.call('profile:claim', { userId: ravi.userId, handle: 'ravi_r', pin: '1234' })).ok, 'ravi claims an ID');
+  r = await a.call('group:add', { userId: 'persist_host_000001', code: gc, handle: 'Ravi_R' });
+  assert(r.ok && r.handle === 'ravi_r', `add friend: ${r.error}`);
+  assert(!(await a.call('group:add', { userId: 'persist_host_000001', code: gc, handle: 'ravi_r' })).ok, 'already in');
+  assert(!(await a.call('group:add', { userId: 'persist_host_000001', code: gc, handle: 'nobody_here' })).ok, 'unknown ID');
+  const sam = await client('persist_sam_000005');
+  assert((await sam.call('profile:claim', { userId: sam.userId, handle: 'sam', pin: '4444' })).ok, 'sam ID');
+  assert(!(await sam.call('group:add', { userId: sam.userId, code: gc, handle: 'sam' })).ok, 'non-members cannot add');
+  r = await sam.call('group:join', { userId: sam.userId, code: gc.toLowerCase() });
+  assert(r.ok && r.name === 'Sunday Crew', `join by code: ${r.error}`);
+  const mine = await a.call('profile:get', { userId: 'persist_host_000001' });
+  const grp = mine.groups.find((x) => x.code === gc);
+  assert(grp && grp.members.length === 3 && grp.members[0].handle === 'kush07' && Number(grp.members[0].wins) === 1, `leaderboard ${JSON.stringify(grp)}`);
+  assert(grp.members[0].me && !grp.members[1].me && grp.members.every((m) => m.uid === undefined), 'me flag, no device ids leaked');
+  assert((await sam.call('group:leave', { userId: sam.userId, code: gc })).ok, 'leave');
+  assert((await a.call('profile:get', { userId: 'persist_host_000001' })).groups[0].members.length === 2, 'left');
+
+  a.s.close(); phone2.s.close(); ravi.s.close(); sam.s.close();
   await stopServer(srv);
   console.log('PERSIST OK', lot ? `(lot ${lot})` : '');
   process.exit(0);

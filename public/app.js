@@ -69,7 +69,6 @@
     draft: null,
     draftSig: null,
     muted: localStorage.getItem('ipl_muted') === '1',
-    starAlert: localStorage.getItem('ipl_staralert') === '1', // off unless the player turns it on
     alerted: new Set(),
     joining: false,
   };
@@ -277,24 +276,15 @@
       e.currentTarget.textContent = ui.muted ? '🔇' : '🔊';
     });
   }
-  // ---------- starred-player alert (personal, opt-in) ----------
+  // ---------- your starred player is up: a quiet nudge (no sound, no warning before it comes up) ----------
   function starAlertCheck() {
-    if (!ui.starAlert || S?.status !== 'auction' || !S.me?.team) return;
-    const key = `${S.gameNo}:${S.stage}:${S.round}`; // a star coming back in a later round buzzes again
+    if (S?.status !== 'auction' || !S.me?.team || !S.current) return;
+    const key = `${S.gameNo}:${S.stage}:${S.round}`; // a star coming back in a later round nudges again
     if (ui.alertKey !== key) { ui.alertKey = key; ui.alerted = new Set(); }
-    const mine = S.myWishlist || [];
-    const ping = (id, when) => {
-      if (ui.alerted.has(id) || !mine.includes(id)) return false;
-      ui.alerted.add(id);
-      navigator.vibrate?.([80, 60, 80]);
-      tone(880, 0.12, 'sine', 0.1);
-      tone(1320, 0.16, 'sine', 0.1, 0.12);
-      toast(`★ ${P.get(id)?.name || 'Your starred player'} is ${when}`, true);
-      return true;
-    };
-    if (S.current && ping(S.current.id, 'up now')) return;
-    const next = S.upcoming?.[0];
-    if (next) ping(next.id, 'up next');
+    const id = S.current.id;
+    if (ui.alerted.has(id) || !(S.myWishlist || []).includes(id)) return;
+    ui.alerted.add(id);
+    navigator.vibrate?.(35);
   }
   // ---------- game clock ----------
   const STAGE_NAMES = { 'auction:mega': 'Mega auction', 'building:mega': 'Building XIs', 'judging:mega': 'Judging', 'results:mega': 'Results + vote',
@@ -346,6 +336,7 @@
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Players</h3><div class="spacer"></div><button class="btn sm" id="pplInvite">🔗 Invite link</button></div>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
           ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
+          ${m.bot ? '' : `<button class="btn sm ghost" data-peek="${esc(m.userId)}" title="Stats">📊</button>`}
           ${S.me.isHost && !m.isHost && m.online && !m.bot ? `<button class="btn sm" data-mkhost="${esc(m.userId)}">Make host</button>` : ''}</div>`).join('')}</div>
         ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">👑 Take over as host</button>` : ''}
         <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
@@ -354,6 +345,18 @@
     root.onclick = async (e) => {
       if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; return; }
       if (e.target.closest('#pplInvite')) return share();
+      if (e.target.closest('#pplBack')) return draw();
+      const pk = e.target.closest('[data-peek]');
+      if (pk) {
+        const res = await call('profile:peek', { targetUserId: pk.dataset.peek });
+        if (!res.ok) return;
+        root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><button class="btn sm ghost" id="pplBack">← Players</button></div>
+          <h3 style="margin:10px 0 2px">${esc(res.name)}</h3>
+          <p class="small muted" style="margin:0">${res.profile ? `Player ID ${esc(res.profile.handle)}` : 'Guest, no player ID yet'}</p>
+          ${profileStats(res.stats)}${profileHistory(res.history)}
+          <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
+        return;
+      }
       if (e.target.closest('#pplClaim')) { const r = await call('host:claim'); if (r.ok) { root.innerHTML = ''; root.onclick = null; } return; }
       const mk = e.target.closest('[data-mkhost]');
       if (mk) {
@@ -543,7 +546,7 @@
     const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
     const cells = [
       ['Games', st.games], ['Titles 🏆', st.wins], ['Avg finish', avg(st.avg_rank)], ['Avg score', avg(st.avg_score)],
-      ['Oracle points', st.oracles], ['Missions', `${st.missions_done}/${st.missions}`],
+      ['Guessing pts', st.oracles], ['Missions', `${st.missions_done}/${st.missions}`],
     ];
     return `<div class="pf-stats">${cells.map(([k, v]) => `<div><b>${esc(String(v))}</b><span>${k}</span></div>`).join('')}</div>
       ${st.favTeam || st.biggestBuy ? `<p class="small muted">${st.favTeam ? `Usually ${esc(st.favTeam)}.` : ''} ${st.biggestBuy ? `Biggest buy: ${esc(st.biggestBuy)}.` : ''}</p>` : ''}`;
@@ -551,9 +554,72 @@
   function profileHistory(h) {
     if (!h?.length) return '';
     const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
-    return `<ul class="pf-hist">${h.map((g) => `<li><span class="pf-rank${g.champion ? ' win' : ''}">${g.champion ? '🏆' : ord(Number(g.rank))}</span>
-      <span><b>${esc(g.team)}</b> in room ${esc(g.room_code)}${Number(g.game_no) > 1 ? ` (game ${g.game_no})` : ''}, ${new Date(Number(g.ts)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-      <small class="muted">${Number(g.points)} pts of ${g.of_teams} teams${g.best_buy ? `, top buy ${esc(g.best_buy)}` : ''}</small></span></li>`).join('')}</ul>`;
+    const pts = (x) => (x == null ? null : String(Math.round(Number(x) * 2) / 2));
+    const days = [];
+    for (const g of h) {
+      const d = new Date(Number(g.ts)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      if (days[days.length - 1]?.d !== d) days.push({ d, games: [] });
+      days[days.length - 1].games.push(g);
+    }
+    return days.map(({ d, games }) => {
+      const total = games.reduce((a, g) => a + Number(g.points || 0), 0);
+      return `<div class="pf-day"><div class="pf-day-head"><b>${d}</b><span>${pts(total)} pts · ${games.length} game${games.length > 1 ? 's' : ''}</span></div>
+      <ul class="pf-hist">${games.map((g) => {
+        const r1 = pts(g.mega_points); const r2 = pts(g.final_points);
+        const badges = [
+          g.mission === 1 || g.mission === 0 ? `<span class="pf-badge ${g.mission ? 'ok' : 'no'}" title="${esc(g.mission_text || 'Secret mission')}">🎯 ${g.mission ? 'Mission done' : 'Mission missed'}</span>` : '',
+          Number(g.oracles) > 0 ? `<span class="pf-badge ok">🔮 +${g.oracles} guessing</span>` : '',
+        ].join('');
+        return `<li><span class="pf-rank${g.champion ? ' win' : ''}">${g.champion ? '🏆' : ord(Number(g.rank))}</span>
+        <span><b>${esc(g.team)}</b> · room ${esc(g.room_code)}${Number(g.game_no) > 1 ? ` game ${g.game_no}` : ''}
+        <small class="muted">${r1 != null ? `R1 ${r1}${r2 != null ? ` + final ${r2}` : ''} → ` : ''}<b>${pts(g.points)} pts</b> of ${g.of_teams} teams${g.best_buy ? ` · top buy ${esc(g.best_buy)}` : ''}</small>
+        ${g.mission_text ? `<small class="muted">Mission: ${esc(g.mission_text)}</small>` : ''}
+        ${badges ? `<span class="pf-badges">${badges}</span>` : ''}</span></li>`;
+      }).join('')}</ul></div>`;
+    }).join('');
+  }
+  // ---------- friend groups ----------
+  function renderGroups(groups) {
+    const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
+    const board = (g) => `<details class="pf-group" ${ui.openGroup === g.code ? 'open' : ''} data-gcode="${g.code}"><summary><b>${esc(g.name)}</b><span class="muted small">${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></summary>
+      <div class="table-wrap"><table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th>Games</th><th>Pts</th><th title="Average finish">Avg</th><th title="Missions completed">🎯</th><th title="Guessing game points">🔮</th></tr></thead>
+      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table></div>
+      <div class="pf-form gform"><label class="field">Add a friend by player ID<input data-addid maxlength="16" placeholder="their ID" autocapitalize="none" /></label><button class="btn" data-add="${g.code}">Add</button></div>
+      <div class="row" style="justify-content:space-between;margin-top:8px"><span class="small muted">Join code <b class="gcode">${g.code}</b> <button class="btn sm ghost" data-gcopy="${g.code}">Copy</button></span><button class="btn sm ghost" data-gleave="${g.code}">Leave group</button></div></details>`;
+    return `<h3 class="pf-sub">Groups</h3>${groups.length ? groups.map(board).join('') : '<p class="small muted">Make a group for your crew and see everyone\'s titles and points side by side. It counts every game each member plays, in any room.</p>'}
+      <div class="pf-form gform"><label class="field">New group<input id="gName" maxlength="30" placeholder="Sunday Auction Crew" /></label><button class="btn gold" id="gCreate">Create</button></div>
+      <div class="pf-form gform"><label class="field">Join with a code<input id="gJoin" maxlength="6" placeholder="ABC234" autocapitalize="characters" /></label><button class="btn" id="gJoinBtn">Join</button></div>`;
+  }
+  function bindGroups() {
+    const box = $('#profile');
+    if (!box) return;
+    box.querySelectorAll('details.pf-group').forEach((d) => d.addEventListener('toggle', () => { if (d.open) ui.openGroup = d.dataset.gcode; }));
+    $('#gCreate').onclick = async () => {
+      const name = $('#gName').value.trim();
+      if (name.length < 2) return toast('Give the group a name');
+      const r = await call('group:create', { userId, name });
+      if (r.ok) { ui.openGroup = r.code; toast(`Group made. Share the code ${r.code} or add friends by their ID.`, true); loadProfile(); }
+    };
+    $('#gJoinBtn').onclick = async () => {
+      const r = await call('group:join', { userId, code: $('#gJoin').value });
+      if (r.ok) { ui.openGroup = r.code; toast(`You're in ${r.name}.`, true); loadProfile(); }
+    };
+    box.onclick = async (e) => {
+      const add = e.target.closest('[data-add]');
+      if (add) {
+        const input = add.closest('.gform').querySelector('[data-addid]');
+        const r = await call('group:add', { userId, code: add.dataset.add, handle: input.value });
+        if (r.ok) { toast(`Added ${r.handle}.`, true); loadProfile(); }
+        return;
+      }
+      const cp = e.target.closest('[data-gcopy]');
+      if (cp) { try { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Code copied', true); } catch { toast(cp.dataset.gcopy); } return; }
+      const lv = e.target.closest('[data-gleave]');
+      if (lv && await confirmBox('Leave this group?', 'Your games stay in your own history. You can rejoin with the code.', 'Leave', true)) {
+        const r = await call('group:leave', { userId, code: lv.dataset.gleave });
+        if (r.ok) loadProfile();
+      }
+    };
   }
   function renderProfile() {
     const box = $('#profile');
@@ -562,8 +628,9 @@
     if (profile) {
       box.innerHTML = `<div class="pf-head"><div><h2>Playing as ${esc(profile.handle)}</h2><p class="hint">${SYNC_NOTE}</p></div>
           <button class="btn sm" id="pfSwitch">Sign in as someone else</button></div>
-        ${profileStats(stats)}${profileHistory(hist)}`;
+        ${profileStats(stats)}${renderGroups(ui.profile.groups || [])}${hist?.length ? '<h3 class="pf-sub">Your games</h3>' : ''}${profileHistory(hist)}`;
       $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderProfile(); };
+      bindGroups();
       return;
     }
     const login = ui.pfMode === 'login';
@@ -879,13 +946,6 @@
       };
     }
     body.onclick = (e) => {
-      if (e.target.id === 'starAlert') {
-        ui.starAlert = e.target.checked;
-        localStorage.setItem('ipl_staralert', ui.starAlert ? '1' : '0');
-        toast(ui.starAlert ? 'Your phone will buzz when one of your ★ players is next.' : 'Starred-player alerts off.', ui.starAlert);
-        if (ui.starAlert) starAlertCheck();
-        return;
-      }
       if (e.target.closest('[data-more]')) { ui.poolLimit = (ui.poolLimit || 120) + 150; return renderPoolList(); }
       const b = e.target.closest('[data-wish]');
       if (b && !b.disabled) call('wish:toggle', { playerId: Number(b.dataset.wish) });
@@ -913,9 +973,7 @@
     } else if (S.status === 'auction') {
       html += `<p class="small muted">★ = you want this player. Only you see your stars. An accelerated round brings back starred players first, then a top-up set of unsold Indians in every role.</p>`;
     }
-    if (S.status === 'auction' && S.me?.team) {
-      html += `<label class="alert-toggle"><input type="checkbox" id="starAlert" ${ui.starAlert ? 'checked' : ''} /><span>Buzz me when one of my ★ players is up next</span></label>`;
-    }
+
     const up = src.upcoming.filter((u) => ok(u.id));
     if (up.length) html += `<div class="section-title">Up next</div><div class="plist">${up.map((u) => prow(u.id, ` · ${esc(u.set)}`)).join('')}</div>`;
     const rest = src.rest.filter(ok);
@@ -1131,7 +1189,7 @@
       <div class="player-hero" data-key="p${c.id}"><div>
         <div class="player-name">${esc(p.name)}</div>
         <div class="player-meta"><span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span><span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
-          ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}${S.rtmFrom?.[p.id] ? `<span class="chip rtm">RTM: ${S.rtmFrom[p.id]}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}</div>
+          ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}${S.rtmFrom?.[p.id] ? `<span class="chip rtm">RTM: ${S.rtmFrom[p.id]}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}${S.myWishlist?.includes(p.id) ? '<span class="chip mystar">★ Your star is up</span>' : ''}</div>
       </div>
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>
         <circle id="ring" data-live cx="66" cy="66" r="58" stroke="#FFB627" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="0"/></svg>
@@ -1153,7 +1211,7 @@
         html += `<div class="bid-actions">
           <button class="btn green bid-main" data-bid="${c.minBid}" ${blocked ? 'disabled' : ''}>${isLead ? 'You hold the bid' : `BID ${fmt(c.minBid)}`}</button>
           <div class="bid-jumps">
-            ${[50, 100, 200].map((x) => `<button class="btn" data-bid="${jump(x)}" ${blocked ? 'disabled' : ''}>+${fmt(x).replace('₹', '')}</button>`).join('')}
+            ${[50, 100].map((x) => `<button class="btn" data-bid="${jump(x)}" ${blocked ? 'disabled' : ''}>+${fmt(x).replace('₹', '')}</button>`).join('')}
             <button class="btn red" id="passBtn" ${passed || isLead || S.paused ? 'disabled' : ''}>${passed ? 'Passed' : 'Pass'}</button>
           </div>
           ${c.myBlock && !isLead ? `<div class="block-msg">${esc(c.myBlock)}</div>` : ''}

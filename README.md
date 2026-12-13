@@ -23,11 +23,12 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **Guessing game first:** 3 random questions from a bank of 10 (who wins, who finishes last, best bowling attack...). Everyone's picks lock the moment the host copies the prompt, so nobody (host included) can peek at the AI's answer. Picks stay hidden until the reveal, which shows who picked what. The best guesser of each round wins the 🔮 Oracle badge and +1 room point for their team (ties all get it).
 - **What the AI sees:** every team's XI, Impact subs and bench with roles and prices (it judges whether the bench is real injury cover). For the final verdict it also gets each team's round 1 score and verdict plus what changed since (released, mini auction buys, trades, XI changes), and is told to score the new squads fresh.
 - **The reveal:** teams are revealed one at a time from last place to first, each with its score, verdict, best and worst buy and bench note. On the final verdict it ends with the **game champion**: most points this game across both verdicts, the mission and Oracle points. Skip any time.
-- **Starred-player alert:** in the Pool tab, tick "Buzz me when one of my ★ players is up next" (off by default) and your phone buzzes when one of your stars is about to come up. Stars are private during the live auction; the ★ counts only show in the accelerated round and the trade window.
+- **Stars are private:** when one of your starred players comes up, the card shows "★ Your star is up" with one light vibration, only on your phone. No sound and no warning beforehand, so nobody can sit out until their stars arrive. The ★ counts only show in the accelerated round and the trade window.
 - **Squads tab** shows each submitted team as Playing XI, Impact subs and Bench.
 - **Skip this set:** any owner can ask to skip the rest of a set; when every human owner has asked, it goes to unsold (the host can still skip on their own).
 - Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused, the host taps Resume).
 - **Player IDs:** pick an ID and a 4-digit PIN on the home screen and your titles, average finish and past games follow you to any phone. Guests can claim an ID later and keep the games they already played. No email, no passwords to remember.
+- **Profile and groups:** your profile shows games by day with Round 1 and final points, the mission you had and whether you completed it, and guessing-game points. In a room, tap 📊 next to anyone in the 👥 list to see their stats. Make a group for your crew (join code, or add friends by player ID) and get a leaderboard of titles, points, average finish, missions and guessing points across every game each member plays.
 
 **After the mega auction**
 - **Trade window vote:** once the mega results are in, every owner votes. If yes beats no, the trade window opens (ties mean no). The host can close the vote early.
@@ -48,7 +49,7 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 1. Host opens the site, enters a name, picks a franchise and taps **Create room**.
 2. Tap the room code at the top to copy the invite link and drop it in your group chat.
 3. Friends open the link, enter a name, and claim a team in the lobby. The host sets the pace (timers, pool size); the IPL rules are fixed.
-4. Host taps **Start auction**. Bid with the big button (or press B on a laptop), jump bids with +50 L / +1 Cr / +2 Cr, or tap Pass.
+4. Host taps **Start auction**. Bid with the big button (or press B on a laptop), jump bids with +50 L / +1 Cr (₹1 Cr is the biggest jump allowed), or tap Pass. Bids rise in the IPL steps: +5 L under ₹1 Cr, +10 L to ₹2 Cr, +20 L to ₹3 Cr, +25 L above that.
 5. When everyone is happy, the host taps **End auction**. Everyone builds their XI and submits; the host taps **Start judging**, gets the verdict from ChatGPT or Claude, and everyone else plays the guessing game.
 6. Vote on the trade window, trade, run the mini auction, get the final verdict, then start another game in the same room.
 
@@ -125,7 +126,8 @@ libSQL (Turso in production, a local SQLite file otherwise). Tables:
 - `room_snapshots`: the full state of each room (squads, bids, trades, votes, lineups, points). Rooms untouched for 14 days are deleted.
 - `game_results`: the judge's verdict for every game and stage (mega / mini). Kept.
 - `profiles`: player ID, display name, the device id it maps to and a salted scrypt hash of the PIN. Kept.
-- `game_history`: one line per player per finished game (team, finish, points, title, oracle and mission points, scores, biggest buy). Kept. A few hundred bytes a game, so the free 5 GB lasts practically forever.
+- `game_history`: one line per player per finished game (team, finish, Round 1 and final points, title, mission and whether it was done, guessing points, scores, biggest buy). Kept.
+- `friend_groups`, `group_members`: groups with a join code and their members. Kept; a group is deleted when its last member leaves. 
 
 Forgot PIN: run `node scripts/reset-pin.js <player id> <new pin>` with the same `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` the server uses, then tell them the new PIN.
 

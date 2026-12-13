@@ -70,6 +70,27 @@ const SCHEMA = [
     PRIMARY KEY (uid, room_code, game_no)
   )`,
   `CREATE INDEX IF NOT EXISTS game_history_uid ON game_history (uid, ts)`,
+  // Friend groups: a name, a join code, and members (anyone with a player ID)
+  `CREATE TABLE IF NOT EXISTS friend_groups (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS group_members (
+    code TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    added_by TEXT,
+    joined_at INTEGER NOT NULL,
+    PRIMARY KEY (code, uid)
+  )`,
+  `CREATE INDEX IF NOT EXISTS group_members_uid ON group_members (uid)`,
+];
+// columns added after the first release (ALTER fails harmlessly once they exist)
+const ADDED_COLUMNS = [
+  'ALTER TABLE game_history ADD COLUMN mega_points REAL',
+  'ALTER TABLE game_history ADD COLUMN final_points REAL',
+  'ALTER TABLE game_history ADD COLUMN mission_text TEXT',
 ];
 
 let chain = Promise.resolve();
@@ -109,6 +130,9 @@ module.exports = {
   remote: REMOTE,
   async init() {
     for (const sql of SCHEMA) await client.execute(sql);
+    for (const sql of ADDED_COLUMNS) {
+      try { await client.execute(sql); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+    }
   },
   // Snapshot of a whole room (state_json carries everything the room needs to come back)
   saveRoom(code, hostId, status, _settings, state, createdAt) {
@@ -185,10 +209,11 @@ module.exports = {
   recordGames(lines) {
     if (!lines.length) return;
     enqueue('recordGames', () => client.batch(lines.map((l) => ({
-      sql: `INSERT OR REPLACE INTO game_history (uid,room_code,game_no,ts,name,team,rank,of_teams,points,champion,oracles,mission,mega_score,final_score,best_buy,best_buy_price)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      sql: `INSERT OR REPLACE INTO game_history (uid,room_code,game_no,ts,name,team,rank,of_teams,points,champion,oracles,mission,mega_score,final_score,best_buy,best_buy_price,mega_points,final_points,mission_text)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       args: [l.uid, l.roomCode, l.gameNo, l.ts, l.name, l.team, l.rank, l.of, l.points, l.champion ? 1 : 0, l.oracles,
-        l.mission == null ? null : l.mission ? 1 : 0, l.megaScore ?? null, l.finalScore ?? null, l.bestBuy || null, l.bestBuyPrice ?? null],
+        l.mission == null ? null : l.mission ? 1 : 0, l.megaScore ?? null, l.finalScore ?? null, l.bestBuy || null, l.bestBuyPrice ?? null,
+        l.megaPoints ?? null, l.finalPoints ?? null, l.missionText || null],
     })), 'write'));
   },
   async history(uid, limit = 10) {
@@ -211,6 +236,63 @@ module.exports = {
       s.biggestBuy = b.rows[0]?.best_buy || null;
     }
     return s;
+  },
+  // ---------- friend groups ----------
+  async createGroup(code, name, uid) {
+    const now = Date.now();
+    await client.batch([
+      { sql: 'INSERT INTO friend_groups (code,name,created_by,created_at) VALUES (?,?,?,?)', args: [code, name, uid, now] },
+      { sql: 'INSERT INTO group_members (code,uid,added_by,joined_at) VALUES (?,?,?,?)', args: [code, uid, uid, now] },
+    ], 'write');
+  },
+  async group(code) {
+    const r = await client.execute({ sql: 'SELECT code,name,created_by FROM friend_groups WHERE code = ?', args: [code] });
+    return r.rows[0] ? { ...r.rows[0] } : null;
+  },
+  async groupSize(code) {
+    const r = await client.execute({ sql: 'SELECT COUNT(*) AS n FROM group_members WHERE code = ?', args: [code] });
+    return Number(r.rows[0].n);
+  },
+  async groupCount(uid) {
+    const r = await client.execute({ sql: 'SELECT COUNT(*) AS n FROM group_members WHERE uid = ?', args: [uid] });
+    return Number(r.rows[0].n);
+  },
+  async inGroup(code, uid) {
+    const r = await client.execute({ sql: 'SELECT 1 FROM group_members WHERE code = ? AND uid = ?', args: [code, uid] });
+    return r.rows.length > 0;
+  },
+  async addToGroup(code, uid, addedBy) {
+    await client.execute({ sql: 'INSERT OR IGNORE INTO group_members (code,uid,added_by,joined_at) VALUES (?,?,?,?)', args: [code, uid, addedBy, Date.now()] });
+  },
+  async leaveGroup(code, uid) {
+    await client.execute({ sql: 'DELETE FROM group_members WHERE code = ? AND uid = ?', args: [code, uid] });
+    // an empty group goes away
+    const left = await this.groupSize(code);
+    if (!left) await client.execute({ sql: 'DELETE FROM friend_groups WHERE code = ?', args: [code] });
+  },
+  async profileByHandle(handle) {
+    const r = await client.execute({ sql: 'SELECT handle,uid,name FROM profiles WHERE handle = ?', args: [handle] });
+    return r.rows[0] ? { ...r.rows[0] } : null;
+  },
+  // Every group this player is in, each with a leaderboard over all of its members' games
+  async groupsFor(uid) {
+    const gs = await client.execute({
+      sql: 'SELECT g.code, g.name FROM friend_groups g JOIN group_members m ON m.code = g.code WHERE m.uid = ? ORDER BY m.joined_at',
+      args: [uid],
+    });
+    const out = [];
+    for (const g of gs.rows) {
+      const lb = await client.execute({
+        sql: `SELECT p.handle, p.name, m.uid, COUNT(h.uid) AS games, COALESCE(SUM(h.champion),0) AS wins,
+            COALESCE(SUM(h.points),0) AS points, AVG(h.rank) AS avg_rank, COALESCE(SUM(h.oracles),0) AS oracles,
+            COALESCE(SUM(CASE WHEN h.mission = 1 THEN 1 ELSE 0 END),0) AS missions_done, COUNT(h.mission) AS missions
+          FROM group_members m JOIN profiles p ON p.uid = m.uid LEFT JOIN game_history h ON h.uid = m.uid
+          WHERE m.code = ? GROUP BY m.uid ORDER BY wins DESC, points DESC, games DESC`,
+        args: [g.code],
+      });
+      out.push({ code: g.code, name: g.name, members: lb.rows.map((x) => ({ ...x, me: x.uid === uid, uid: undefined })) });
+    }
+    return out;
   },
   async close() {
     await this.flush();

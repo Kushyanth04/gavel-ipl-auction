@@ -264,8 +264,71 @@ io.on('connection', (socket) => {
   };
   handle('profile:get', async ({ userId: uid }) => {
     uid = cleanId(uid);
-    const [profile, stats, history] = await Promise.all([store.profileByUid(uid), store.stats(uid), store.history(uid, 10)]);
-    return { profile: profile ? { handle: profile.handle, name: profile.name } : null, stats, history };
+    const [profile, stats, history] = await Promise.all([store.profileByUid(uid), store.stats(uid), store.history(uid, 30)]);
+    const groups = profile ? await store.groupsFor(uid) : [];
+    return { profile: profile ? { handle: profile.handle, name: profile.name } : null, stats, history, groups };
+  });
+  // Someone's stats card, tapped from the room's player list
+  handle('profile:peek', async ({ targetUserId }) => {
+    const r = needRoom();
+    const t = r.members.get(String(targetUserId || ''));
+    if (!t || t.bot) throw new GameError('That player is not in this room.');
+    const [profile, stats, history] = await Promise.all([store.profileByUid(t.userId), store.stats(t.userId), store.history(t.userId, 5)]);
+    return { name: t.name, profile: profile ? { handle: profile.handle } : null, stats, history };
+  });
+
+  // ---------- friend groups ----------
+  const needProfile = async (uid) => {
+    const p = await store.profileByUid(cleanId(uid));
+    if (!p) throw new GameError('Make a player ID first (on the home screen) to use groups.');
+    return p;
+  };
+  const GROUP_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const groupCode = () => Array.from({ length: 6 }, () => GROUP_ABC[crypto.randomInt(GROUP_ABC.length)]).join('');
+  const cleanGroupCode = (c) => {
+    const s = String(c || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(s)) throw new GameError('Group codes are 6 letters and numbers.');
+    return s;
+  };
+  const MAX_GROUPS = 10;
+  const MAX_GROUP_SIZE = 30;
+  handle('group:create', async ({ userId: uid, name }) => {
+    const me = await needProfile(uid);
+    name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (name.length < 2) throw new GameError('Give the group a name.');
+    if ((await store.groupCount(me.uid)) >= MAX_GROUPS) throw new GameError(`You can be in up to ${MAX_GROUPS} groups.`);
+    let code = groupCode();
+    while (await store.group(code)) code = groupCode();
+    await store.createGroup(code, name, me.uid);
+    return { code };
+  });
+  handle('group:join', async ({ userId: uid, code }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    const g = await store.group(code);
+    if (!g) throw new GameError('No group with that code.');
+    if (await store.inGroup(code, me.uid)) return { code, name: g.name };
+    if ((await store.groupCount(me.uid)) >= MAX_GROUPS) throw new GameError(`You can be in up to ${MAX_GROUPS} groups.`);
+    if ((await store.groupSize(code)) >= MAX_GROUP_SIZE) throw new GameError('That group is full.');
+    await store.addToGroup(code, me.uid, me.uid);
+    return { code, name: g.name };
+  });
+  handle('group:add', async ({ userId: uid, code, handle: h }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    if (!(await store.inGroup(code, me.uid))) throw new GameError('You are not in that group.');
+    const friend = await store.profileByHandle(String(h || '').trim().toLowerCase());
+    if (!friend) throw new GameError(`No player with the ID "${String(h || '').trim()}".`);
+    if (await store.inGroup(code, friend.uid)) throw new GameError(`${friend.handle} is already in the group.`);
+    if ((await store.groupSize(code)) >= MAX_GROUP_SIZE) throw new GameError('That group is full.');
+    if ((await store.groupCount(friend.uid)) >= MAX_GROUPS) throw new GameError(`${friend.handle} is already in ${MAX_GROUPS} groups.`);
+    await store.addToGroup(code, friend.uid, me.uid);
+    return { handle: friend.handle };
+  });
+  handle('group:leave', async ({ userId: uid, code }) => {
+    const me = await needProfile(uid);
+    await store.leaveGroup(cleanGroupCode(code), me.uid);
+    return {};
   });
   handle('profile:claim', async ({ userId: uid, handle: h, pin, name }) => {
     uid = cleanId(uid);
