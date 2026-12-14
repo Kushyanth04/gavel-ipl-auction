@@ -358,7 +358,7 @@
       if (e.target.closest('#pplInvite')) return share();
       if (e.target.closest('#pplFloat')) {
         react.hidden = !react.hidden;
-        localStorage.setItem('ipl_react_off', react.hidden ? '1' : '0');
+        localStorage.setItem('ipl_float_off', react.hidden ? '1' : '0');
         if (react.hidden) { $('#reactFloat')?.replaceChildren(); $('#commentFloat')?.replaceChildren(); }
         return draw();
       }
@@ -2677,7 +2677,7 @@
   // Four fixed reaction buttons on the right edge plus 💬 for one-tap banter lines. Reactions,
   // banter and short chat messages float up everyone's screen, see-through, and fade out.
   // One reaction or banter every 2 s per person; floating chat one every 5 s (server enforces both).
-  const react = { hidden: localStorage.getItem('ipl_react_off') === '1', last: 0, live: new Map(), banterOpen: false };
+  const react = { hidden: localStorage.getItem('ipl_float_off') === '1', last: 0, live: new Map(), banterOpen: false };
   function renderReactBar() {
     let el = $('#reactBar');
     if (!S || !S.me) { el?.remove(); return; }

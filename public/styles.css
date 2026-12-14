@@ -735,3 +735,20 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .gboard th, .gboard td { padding: 6px 4px; }
 .gboard td.gname { font-weight: 700; max-width: 9ch; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 520px) { .gboard { font-size: 13px; } .gboard th { font-size: 11px; } }
+
+/* bottom dock: reactions sit on the same line as Join voice, on the right */
+#reactBar { right: 8px; bottom: 8px; flex-direction: column; align-items: flex-end; }
+#reactBar .react-col { flex-direction: row; gap: 0; padding: 4px; border-radius: 999px; background: rgba(15,44,34,.94); }
+#reactBar .react-col button { width: 40px; height: 40px; }
+#voice { max-width: calc(100vw - 236px); }
+#reactFloat { right: 12px; bottom: 70px; }
+#commentFloat { bottom: 74px; }
+.banter-pop { align-items: flex-end; }
+@media (max-width: 520px) {
+  #reactBar { right: 6px; bottom: 8px; }
+  #reactBar .react-col { padding: 3px; }
+  #reactBar .react-col button { width: 36px; height: 36px; font-size: 19px; }
+  #voice { left: 6px; bottom: 8px; max-width: calc(100vw - 206px); }
+  #reactFloat { right: 10px; bottom: 64px; }
+}
+body { padding-bottom: 72px; }
