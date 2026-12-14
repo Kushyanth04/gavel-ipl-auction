@@ -1673,6 +1673,11 @@ class Room {
       if (r.current && r.current.phase === 'bidding') r.current.remaining = Math.max(r.current.duration || 5000, 5000);
       else if (r.current) r.current.pendingNext = true;
     }
+    // players removed from the pool since this room was saved (pulled out of the IPL) don't come up
+    r.queue = r.queue.filter((q) => catalog.has(q.id));
+    r.unsold = r.unsold.filter((id) => catalog.has(id));
+    for (const t of Object.keys(r.wishlists)) r.wishlists[t] = r.wishlists[t].filter((id) => catalog.has(id));
+    if (r.current && !catalog.has(r.current.id) && r.status === 'auction') { r.current = null; r.held = null; }
     return r;
   }
 

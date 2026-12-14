@@ -2,7 +2,7 @@
 //   - the 184 players retained (or traded in) by the 10 franchises at the 17 Nov 2026 deadline
 //   - the official 282-player IPL 2027 auction list released on 3 Dec 2026 (base prices, capped status)
 // Not included: players who retired (MS Dhoni, Ajinkya Rahane, and Marco Jansen who quit the IPL on 30 Nov
-// after PBKS retained him) or opted out of IPL 2027 (Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
+// after PBKS retained him; Mitchell Marsh, who pulled out on 13 Dec after LSG retained him) or opted out of IPL 2027 (Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
 // Matt Henry and Lockie Ferguson for the PSL; Harry Brook and Ben Duckett are serving pull-out bans), and anyone released who did not make the final auction list (David Warner, Devon Conway,
 // Jonny Bairstow, Rahmanullah Gurbaz and others).
 //
@@ -95,7 +95,7 @@ const RAW = [
   ['Tim Seifert', 'NZ', 'WK', 74, 0, null, 'top', true, null, 'KKR'],
   ['Vaibhav Arora', 'IND', 'BOWL', 10, 74, 'P', 'tail', false, null, 'KKR'],
   ['Varun Chakaravarthy', 'IND', 'BOWL', 10, 90, 'S', 'tail', true, null, 'KKR'],
-  // ---------- LSG: retained / traded for IPL 2027 (18) ----------
+  // ---------- LSG: retained / traded for IPL 2027 (17; Mitchell Marsh pulled out on 13 Dec) ----------
   ['Abdul Samad', 'IND', 'BAT', 70, 15, 'S', 'fin', false, null, 'LSG'],
   ['Aiden Markram', 'SA', 'AR', 80, 50, 'S', 'top', true, null, 'LSG'],
   ['Akash Singh', 'IND', 'BOWL', 10, 66, 'P', 'tail', false, null, 'LSG'],
@@ -107,7 +107,6 @@ const RAW = [
   ['Josh Inglis', 'AUS', 'WK', 78, 0, null, 'top', true, null, 'LSG'],
   ['Kuldeep Yadav', 'IND', 'BOWL', 25, 90, 'S', 'tail', true, null, 'LSG'],
   ['Mayank Yadav', 'IND', 'BOWL', 5, 78, 'P', 'tail', true, null, 'LSG'],
-  ['Mitchell Marsh', 'AUS', 'AR', 82, 55, 'P', 'top', true, null, 'LSG'],
   ['Mohsin Khan', 'IND', 'BOWL', 10, 74, 'P', 'tail', false, null, 'LSG'],
   ['Mukul Choudhary', 'IND', 'WK', 60, 0, null, 'mid', false, null, 'LSG'],
   ['Nicholas Pooran', 'WI', 'WK', 88, 0, null, 'mid', true, null, 'LSG'],

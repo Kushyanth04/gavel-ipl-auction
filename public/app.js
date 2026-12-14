@@ -55,6 +55,9 @@
   // ---------- globals ----------
   let META = null;
   const P = new Map();
+  // a player removed from the pool after a room was saved still shows up in old squads
+  const pGet = P.get.bind(P);
+  P.get = (id) => pGet(id) || { id, name: 'Withdrawn player', role: 'BAT', country: '', countryName: '', flag: '', rating: 50, bat: 50, bowl: 0, basePrice: 0, capped: true, overseas: false };
   const T = new Map();
   let S = null;
   let prevS = null;
