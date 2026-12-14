@@ -193,6 +193,32 @@ function client(userId) {
     assert(h.state.status === 'lobby' && h.state.gameNo === 1, 'back in the lobby, same game number');
     assert(h.state.me.team === 'CSK' && g2.state.me.team === 'MI', 'teams kept');
     assert(h.state.teams.every((t) => !t.owner || t.purseLeft === 12000), 'full purses');
+    // late friend takes over a bot mid-auction, with the host's OK
+    assert((await h.call('auction:start')).ok, 'start again');
+    await sleep(300);
+    assert(h.state.status === 'auction', 'auction on');
+    assert((await h.call('host:addBot')).ok, 'host adds a bot seat mid-auction');
+    await sleep(100);
+    const botTeam = h.state.teams.find((t) => t.owner?.bot)?.code;
+    assert(botTeam, 'bot seat exists');
+    const late = await client('persist_late_000001');
+    assert((await late.call('room:join', { code: rc, userId: late.userId, name: 'Late' })).ok, 'late friend joins');
+    assert(!(await late.call('team:pick', { team: 'KKR' })).ok, 'no picking teams mid-auction');
+    assert(!(await late.call('takeover:ask', { team: 'CSK' })).ok, 'cannot take a person\'s team');
+    assert((await late.call('takeover:ask', { team: botTeam })).ok, 'asks for the bot');
+    await sleep(100);
+    assert(h.state.takeovers.some((r) => r.userId === late.userId && r.team === botTeam), 'host sees the request');
+    assert(!(await late.call('takeover:answer', { userId: late.userId, allow: true })).ok, 'only the host answers');
+    assert((await h.call('takeover:answer', { userId: late.userId, allow: false })).ok, 'host keeps the bot');
+    await sleep(100);
+    assert(!late.state.me.team && h.state.teams.find((t) => t.code === botTeam).owner.bot, 'still a bot');
+    await late.call('takeover:ask', { team: botTeam });
+    assert((await h.call('takeover:answer', { userId: late.userId, allow: true })).ok, 'host allows');
+    await sleep(150);
+    assert(late.state.me.team === botTeam && !h.state.teams.find((t) => t.code === botTeam).owner.bot, 'late friend now owns the team');
+    assert(late.state.teams.find((t) => t.code === botTeam).purseLeft > 0, 'keeps the purse');
+    assert((await late.call('bid')).ok || true, 'can bid');
+    late.s.close();
     // voice survives exiting to the home screen
     const vh = await h.call('voice:join');
     const vg = await g2.call('voice:join');

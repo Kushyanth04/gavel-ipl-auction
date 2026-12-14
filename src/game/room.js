@@ -26,6 +26,7 @@ class Room {
     this.hostId = hostId;
     this.catalog = catalog; // Map id -> player
     this.emit = emit;       // (room) => void, pushes state to clients
+    this.takeovers = [];    // late joiners asking the host to take over a bot's team
     this.fx = () => {};     // (room, event) => void, sound/animation events
     this.createdAt = Date.now();
     this.status = 'lobby'; // lobby | auction | building | judging | results
@@ -145,10 +146,58 @@ class Room {
     for (const m of this.members.values()) if (m.bot && m.team === team) return m;
     return null;
   }
+  // In the lobby, or during the auction as a seat a late friend can take over (it starts with a full purse)
   addBot(userId) {
     this.requireHost(userId);
-    if (this.status !== 'lobby') throw new GameError('Bots can only join in the lobby.');
-    this.spawnBot();
+    if (!['lobby', 'auction'].includes(this.status)) throw new GameError('Bots can join in the lobby or during the auction.');
+    const m = this.spawnBot(this.status === 'auction' ? 'mid-auction, a seat a late friend can take over' : null);
+    if (this.status === 'auction') this.wishlists[m.team] = this.wishlists[m.team] || [];
+    this.touch();
+  }
+
+  // ---------- late joiners take over a bot's team (host approves) ----------
+  requestTakeover(userId, team) {
+    const me = this.memberOf(userId);
+    if (me.bot) throw new GameError('Bots cannot do that.');
+    if (me.team) throw new GameError('You already have a team.');
+    if (!['auction', 'trading', 'building'].includes(this.status)) {
+      throw new GameError(this.status === 'lobby' ? 'Just pick a free team in the lobby.' : 'Too late in this game. You can play the next one.');
+    }
+    const bot = this.botOf(team);
+    if (!bot) throw new GameError('That team isn\'t a bot.');
+    this.takeovers = this.takeovers.filter((r) => r.userId !== userId);
+    this.takeovers.push({ userId, name: me.name, team, at: Date.now() });
+    this.addChat(null, `${me.name} asked to take over ${team} from ${bot.name}. Host decides.`);
+    this.touch();
+  }
+  cancelTakeover(userId) {
+    this.takeovers = this.takeovers.filter((r) => r.userId !== userId);
+    this.touch();
+  }
+  answerTakeover(hostId, requesterId, allow) {
+    this.requireHost(hostId);
+    const req = this.takeovers.find((r) => r.userId === requesterId);
+    if (!req) throw new GameError('That request is gone.');
+    this.takeovers = this.takeovers.filter((r) => r !== req);
+    const who = this.members.get(req.userId);
+    const bot = this.botOf(req.team);
+    if (!allow || !who || who.team || !bot || !['auction', 'trading', 'building'].includes(this.status)) {
+      if (who && !allow) this.addChat(null, `Host kept ${bot?.name || 'the bot'} on ${req.team}. ${who.name} is watching this game.`);
+      this.touch();
+      return;
+    }
+    // the person steps into the bot's seat: same squad, same purse, same lineup
+    this.members.delete(bot.userId);
+    who.team = req.team;
+    this.takeovers = this.takeovers.filter((r) => r.team !== req.team);
+    if (this.current?.botMax) delete this.current.botMax[req.team];
+    this.done[req.team] = false;
+    if (this.status === 'auction' && !this.final && !this.missions[req.team] && Object.keys(this.missions).length) {
+      Object.assign(this.missions, missions.assignMissions([req.team], this.claimedTeams.length));
+    }
+    this.addChat(null, `🎉 ${who.name} took over ${req.team} from ${bot.name}, with its squad and purse.`);
+    store.saveMember(this.code, who);
+    if (this.status === 'auction') setTimeout(() => this.botsThink(), 0);
     this.touch();
   }
   spawnBot(why = null) {
@@ -1220,6 +1269,7 @@ class Room {
     if (this.status !== 'results' || !this.final) throw new GameError('Finish the current game first.');
     clearTimeout(this._rtmTimer);
     Object.assign(this, {
+      takeovers: [],
       rtmCards: {}, clockMarks: [], status: 'lobby', stage: 'mega', gameNo: this.gameNo + 1, queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
@@ -1240,6 +1290,7 @@ class Room {
     this.clearBotTimers();
     this.pointsLog = this.pointsLog.filter((l) => l.gameNo !== this.gameNo);
     Object.assign(this, {
+      takeovers: [],
       rtmCards: {}, clockMarks: [], status: 'lobby', stage: 'mega', queue: [], totalInPool: 0, current: null, sold: {}, unsold: [],
       wishlists: {}, done: {}, paused: false, held: null, round: 'main', log: [], lineups: {}, result: null, megaResult: null,
       judgeError: null, votes: {}, cash: {}, released: [], releasedFrom: {}, offers: [], tradeReady: {}, final: false, ended: false,
@@ -1752,6 +1803,7 @@ class Room {
       } : null,
       oracles: this.oracles,
       trophies: this.trophies,
+      takeovers: (this.takeovers || []).filter((r) => this.members.has(r.userId)).map((r) => ({ userId: r.userId, name: r.name, team: r.team })),
       gameTotals: this.status === 'results' ? this.gameTotals() : null,
       miniStartsAt: this.status === 'trading' ? this.miniStartsAt || null : null,
       skipVote: this.status === 'auction' && this.current ? {

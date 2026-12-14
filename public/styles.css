@@ -752,3 +752,12 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
   #reactFloat { right: 10px; bottom: 64px; }
 }
 body { padding-bottom: 72px; }
+
+/* late joiner takes over a bot / host approves */
+#takeoverBox { position: fixed; top: 112px; left: 50%; transform: translateX(-50%); z-index: 46; display: flex; flex-direction: column; gap: 6px; width: min(560px, calc(100vw - 20px));
+  padding: 10px 12px; border-radius: 16px; background: rgba(15,44,34,.97); border: 1px solid rgba(255,182,39,.55); box-shadow: var(--shadow); }
+#takeoverBox > .btn { justify-content: flex-start; }
+#takeoverBox .btn .badge { height: 20px; min-width: 34px; font-size: 11px; }
+#takeoverBox .to-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#takeoverBox .to-btns { display: flex; gap: 6px; }
+@media (min-width: 641px) { #takeoverBox { top: 76px; } }

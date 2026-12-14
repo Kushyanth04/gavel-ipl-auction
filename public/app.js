@@ -187,6 +187,7 @@
     renderVoice();
     renderReactBar();
     renderSeatBanner();
+    renderTakeover();
     syncWakeLock();
   });
   socket.on('fx', (fx) => {
@@ -346,7 +347,7 @@
       const canClaim = !S.me.isHost && hostAway() >= 30000;
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Room ${S.code}</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
         <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm" id="pplFloat">${react.hidden ? '🙈 Floating off' : '💬 Floating on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
-        ${S.me.isHost ? `<div class="menu-row">${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
+        ${S.me.isHost ? `<div class="menu-row">${S.status === 'auction' ? '<button class="btn sm" id="pplBotSeat">🤖 Add a bot seat</button>' : ''}${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
           ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
@@ -369,6 +370,11 @@
         ui.muted = !ui.muted;
         localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
         return draw();
+      }
+      if (e.target.closest('#pplBotSeat')) {
+        root.innerHTML = ''; root.onclick = null;
+        if (await confirmBox('Add a bot seat?', 'A bot joins on a free franchise with a full ₹120 Cr purse and starts bidding. A friend who joins late can ask to take it over.', 'Add bot')) call('host:addBot');
+        return;
       }
       if (e.target.closest('#pplRestart')) {
         root.innerHTML = ''; root.onclick = null;
@@ -900,6 +906,46 @@
       };
     }
     el.innerHTML = `<span class="small">Were you playing? Get your seat back:</span>${offline.map((m) => `<button class="btn sm" data-seat="${esc(m.team)}" data-name="${esc(m.name)}">${teamBadge(m.team)} ${esc(m.name)}</button>`).join('')}<button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
+  }
+
+  // ---------- late joiners: take over a bot's team (host approves) ----------
+  function renderTakeover() {
+    let el = $('#takeoverBox');
+    const live = S && S.me && ['auction', 'trading', 'building'].includes(S.status);
+    const asks = live && S.me.isHost ? S.takeovers || [] : [];
+    const spectator = live && !S.me.team && !S.me.bot;
+    const offlineSeats = spectator && S.members.some((m) => m.team && !m.online && !m.bot);
+    if (!asks.length && (!spectator || offlineSeats || ui.takeoverHidden)) { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'takeoverBox';
+      document.body.appendChild(el);
+      el.onclick = async (e) => {
+        if (e.target.closest('[data-x]')) { ui.takeoverHidden = true; return el.remove(); }
+        const ask = e.target.closest('[data-ask]');
+        if (ask) return call('takeover:ask', { team: ask.dataset.ask });
+        if (e.target.closest('#toCancel')) return call('takeover:cancel');
+        const ans = e.target.closest('[data-allow]');
+        if (ans) return call('takeover:answer', { userId: ans.dataset.who, allow: ans.dataset.allow === '1' });
+      };
+    }
+    const botName = (team) => S.teams.find((t) => t.code === team)?.owner?.name || 'the bot';
+    if (asks.length) {
+      el.innerHTML = asks.map((r) => `<div class="to-row"><span class="small"><b>${esc(r.name)}</b> wants to take over ${teamBadge(r.team)} from ${esc(botName(r.team))}</span>
+        <span class="to-btns"><button class="btn sm green" data-allow="1" data-who="${esc(r.userId)}">Allow</button><button class="btn sm" data-allow="0" data-who="${esc(r.userId)}">Keep bot</button></span></div>`).join('');
+      return;
+    }
+    const mine = (S.takeovers || []).find((r) => r.userId === S.me.userId);
+    const bots = S.teams.filter((t) => t.owner?.bot);
+    if (mine) {
+      el.innerHTML = `<span class="small">Asked the host to take over ${teamBadge(mine.team)}. Waiting…</span><button class="btn sm ghost" id="toCancel">Cancel</button>`;
+    } else if (bots.length) {
+      el.innerHTML = `<span class="small">You joined mid-game. Take over a bot's team to play:</span>
+        ${bots.map((t) => `<button class="btn sm" data-ask="${t.code}">${teamBadge(t.code)} ${esc(t.owner.name)} <span class="muted">· ${fmt(t.purseLeft)} · ${t.count} players</span></button>`).join('')}
+        <button class="btn sm ghost" data-x aria-label="Just watch">Just watch</button>`;
+    } else {
+      el.innerHTML = `<span class="small">You're watching this game. To play now, ask the host to add a bot seat (☰ → Add a bot seat), then take it over.</span><button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
+    }
   }
 
   // ---------- lobby ----------

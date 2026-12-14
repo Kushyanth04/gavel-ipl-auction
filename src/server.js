@@ -436,6 +436,9 @@ io.on('connection', (socket) => {
     return { uid: p.uid, handle: p.handle, name: p.name };
   });
   handle('host:addBot', () => needRoom().addBot(userId));
+  handle('takeover:ask', ({ team }) => needRoom().requestTakeover(userId, String(team || '')));
+  handle('takeover:cancel', () => needRoom().cancelTakeover(userId));
+  handle('takeover:answer', ({ userId: who, allow }) => needRoom().answerTakeover(userId, String(who || ''), !!allow));
   handle('botvote', ({ yes }) => needRoom().voteBot(userId, !!yes));
   handle('set:skipvote', () => needRoom().voteSkipSet(userId));
   handle('host:startNow', () => needRoom().startNow(userId));
