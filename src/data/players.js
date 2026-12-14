@@ -2,7 +2,7 @@
 //   - the 184 players retained (or traded in) by the 10 franchises at the 17 Nov 2026 deadline
 //   - the official 282-player IPL 2027 auction list released on 3 Dec 2026 (base prices, capped status)
 // Not included: players who retired (MS Dhoni, Ajinkya Rahane, and Marco Jansen who quit the IPL on 30 Nov
-// after PBKS retained him; Mitchell Marsh, who pulled out on 13 Dec after LSG retained him) or opted out of IPL 2027 (Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
+// after PBKS retained him; Mitchell Marsh, who pulled out on 13 Dec after LSG retained him) or opted out of IPL 2027 (Jake Fraser-McGurk, who signed with Multan Sultans in the PSL on 14 Dec; Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
 // Matt Henry and Lockie Ferguson for the PSL; Harry Brook and Ben Duckett are serving pull-out bans), and anyone released who did not make the final auction list (David Warner, Devon Conway,
 // Jonny Bairstow, Rahmanullah Gurbaz and others).
 //
@@ -212,7 +212,6 @@ const RAW = [
   // ---------- IPL 2027 auction list: capped (76) ----------
   ['Bevon Jacobs', 'NZ', 'BAT', 70, 0, null, 'fin', true, 200, null],
   ['Daryl Mitchell', 'NZ', 'BAT', 80, 30, 'P', 'mid', true, 200, null],
-  ['Jake Fraser-McGurk', 'AUS', 'BAT', 76, 0, null, 'top', true, 200, null],
   ['Karun Nair', 'IND', 'BAT', 72, 0, null, 'mid', true, 75, null],
   ['Pathum Nissanka', 'SL', 'BAT', 76, 0, null, 'mid', true, 75, null],
   ['Shimron Hetmyer', 'WI', 'BAT', 78, 0, null, 'fin', true, 200, null],
