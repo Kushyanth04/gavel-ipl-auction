@@ -342,7 +342,7 @@
     const draw = () => {
       const canClaim = !S.me.isHost && hostAway() >= 30000;
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Room ${S.code}</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
-        <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
+        <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm" id="pplFloat">${react.hidden ? '🙈 Floating off' : '💬 Floating on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
         ${S.me.isHost ? `<div class="menu-row">${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
@@ -356,6 +356,12 @@
     root.onclick = async (e) => {
       if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; return; }
       if (e.target.closest('#pplInvite')) return share();
+      if (e.target.closest('#pplFloat')) {
+        react.hidden = !react.hidden;
+        localStorage.setItem('ipl_react_off', react.hidden ? '1' : '0');
+        if (react.hidden) { $('#reactFloat')?.replaceChildren(); $('#commentFloat')?.replaceChildren(); }
+        return draw();
+      }
       if (e.target.closest('#pplMute')) {
         ui.muted = !ui.muted;
         localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
@@ -425,8 +431,7 @@
       root.innerHTML = `<div class="modal-back"><div class="modal card stats-modal"><div class="row"><h3 style="margin:0">Stats</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
         <h4 class="menu-sub">You${res.profile ? ` · ${esc(res.profile.handle)}` : ''}</h4>${profileStats(res.stats)}
         ${people.length ? `<h4 class="menu-sub">In this room</h4><div class="peek-list">${people.map((m) => `<button class="btn sm" data-peek="${esc(m.userId)}">${m.team ? teamBadge(m.team) : ''} ${esc(m.name)}</button>`).join('')}</div>` : ''}
-        ${(res.groups || []).map((g) => `<h4 class="menu-sub">${esc(g.name)}</h4><div class="table-wrap"><table class="gboard"><thead><tr><th></th><th>Player</th><th>🏆</th><th>Games</th><th>Pts</th><th>Avg</th></tr></thead><tbody>
-          ${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.avg_rank == null ? '–' : Math.round(Number(m.avg_rank) * 10) / 10}</td></tr>`).join('')}</tbody></table></div>`).join('')}
+        ${res.groups?.length ? renderBoards(res.groups) : ''}
         ${res.profile ? '' : '<p class="small muted">Make a player ID on the home screen to keep your stats and join groups.</p>'}
         <p class="small muted">Tap anyone for their full stats.</p></div></div>`;
     };
@@ -560,6 +565,7 @@
           <button class="btn block big" id="joinBtn">Join</button>
         </div>
       </section>
+      <section class="card pad groups-box" id="groupsBox"></section>
       <section class="card pad stats-box" id="statsBox"></section>
       <section class="hero hero-text">
         <h1>Bid for your XI.</h1>
@@ -608,11 +614,12 @@
   async function loadProfile() {
     const res = await call('profile:get', { userId }, true);
     if (!$('#account')) return;
-    if (!res.ok) { $('#account').remove(); $('#statsBox')?.remove(); return; }
+    if (!res.ok) { $('#account').remove(); $('#statsBox')?.remove(); $('#groupsBox')?.remove(); return; }
     ui.profile = res;
     if (res.profile?.name && !localStorage.getItem('ipl_name')) localStorage.setItem('ipl_name', res.profile.name);
     renderAccount();
     renderLiveRooms();
+    renderGroupsBox();
     renderStatsBox();
   }
   function profileStats(st) {
@@ -663,7 +670,7 @@
       box.innerHTML = `<div class="acct-row"><div><div class="small muted">Signed in</div><h2 class="acct-name">${esc(profile.name)}</h2><div class="small muted">Player ID ${esc(profile.handle)}</div></div>
         <div class="acct-btns"><button class="btn sm" id="pfRename">Edit name</button><button class="btn sm ghost" id="pfSwitch">Switch</button></div></div>
         <p class="hint">${SYNC_NOTE}</p>`;
-      $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderAccount(); renderStatsBox(); };
+      $('#pfSwitch').onclick = () => { ui.pfMode = 'login'; ui.profile.profile = null; renderAccount(); renderGroupsBox(); renderStatsBox(); };
       $('#pfRename').onclick = async () => {
         const n = (prompt('Your name in rooms', profile.name) || '').trim().slice(0, 20);
         if (!n || n === profile.name) return;
@@ -753,13 +760,12 @@
       body = profile ? `${profileStats(stats)}${profileHistory(hist)}`
         : `${stats?.games ? profileStats(stats) + profileHistory(hist) : ''}<p class="small muted">Create a player ID above to keep your stats on any phone, see friends' stats and make groups.</p>`;
     } else if (tab === 'groups') {
-      body = renderGroups(ui.profile.groups || []);
+      body = renderBoards(ui.profile.groups || []);
     } else {
       body = `<div class="pf-form gform"><label class="field">Player ID<input id="findId" maxlength="16" placeholder="their ID" autocapitalize="none" /></label><button class="btn" id="findBtn">Look up</button></div><div id="findOut"></div>`;
     }
     box.innerHTML = `<div class="stats-head"><h2>Stats</h2></div>${tabs}<div class="stats-body">${body}</div>`;
     box.onclick = onStatsClick;
-    if (tab === 'groups') bindGroupForms();
     if (tab === 'find') {
       const find = async () => {
         const r = await call('profile:lookup', { handle: $('#findId').value });
@@ -787,31 +793,46 @@
     const r = await call('profile:lookup', { handle });
     if (r.ok) showCardModal(r, back);
   }
-  // ---------- friend groups ----------
-  function renderGroups(groups) {
-    const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
-    const board = (g) => `<details class="pf-group" ${ui.openGroup === g.code ? 'open' : ''} data-gcode="${g.code}"><summary><b>${esc(g.name)}</b><span class="muted small">${g.live ? '🟢 playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></summary>
-      <button class="btn ${g.live ? 'gold' : 'green'} block" data-groom="${g.code}" style="margin-top:10px">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for this group'}</button>
-      <div class="table-wrap"><table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th>Games</th><th>Pts</th><th title="Average finish">Avg</th><th title="Missions completed">🎯</th><th title="Guessing game points">🔮</th></tr></thead>
-      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td><b>${esc(m.handle)}</b></td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table></div>
-      <p class="small muted" style="margin:6px 0 0">Tap a player for their full stats.</p>
-      <div class="pf-form gform"><label class="field">Add a friend by player ID<input data-addid maxlength="16" placeholder="their ID" autocapitalize="none" /></label><button class="btn" data-add="${g.code}">Add</button></div>
-      <div class="row" style="justify-content:space-between;margin-top:8px"><span class="small muted">Join code <b class="gcode">${g.code}</b> <button class="btn sm ghost" data-gcopy="${g.code}">Copy</button></span><button class="btn sm ghost" data-gleave="${g.code}">Leave group</button></div></details>`;
-    return `${groups.length ? groups.map(board).join('') : '<p class="small muted">Make a group for your crew. Start rooms for the group with one tap, and see everyone\'s titles and points side by side across every game they play.</p>'}
-      <div class="pf-form gform"><label class="field">New group<input id="gName" maxlength="30" placeholder="Sunday Auction Crew" /></label><button class="btn gold" id="gCreate">Create</button></div>
-      <div class="pf-form gform"><label class="field">Join a group with its code<input id="gJoin" maxlength="6" placeholder="ABC234" autocapitalize="characters" /></label><button class="btn" id="gJoinBtn">Join</button></div>`;
+  // ---------- friend groups (their own card on the home screen) ----------
+  const avg1 = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
+  // Leaderboards only (Stats → Groups): tap a row for that player's stats
+  function renderBoards(groups) {
+    if (!groups.length) return '<p class="small muted">Join or make a group in the Groups card above to see leaderboards here.</p>';
+    return groups.map((g) => `<h3 class="pf-sub">${esc(g.name)}</h3><table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th title="Games">G</th><th title="Points">Pts</th><th title="Average finish">Avg</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
+      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg1(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>`).join('')
+      + '<p class="small muted" style="margin-top:8px">Tap a player for their full stats. 🏆 titles · G games · Avg finish · 🎯 missions · 🔮 guessing points.</p>';
   }
-  function bindGroupForms() {
-    $$('#statsBox details.pf-group').forEach((d) => d.addEventListener('toggle', () => { if (d.open) ui.openGroup = d.dataset.gcode; }));
+  function renderGroupsBox() {
+    const box = $('#groupsBox');
+    if (!box || !ui.profile) return;
+    const groups = ui.profile.groups || [];
+    if (!ui.profile.profile) {
+      box.innerHTML = '<h2>Groups</h2><p class="small muted">Create a player ID above to make a group for your crew and start rooms for everyone with one tap.</p>';
+      box.onclick = null;
+      return;
+    }
+    const card = (g) => `<div class="grp">
+      <div class="grp-head"><b>${esc(g.name)}</b><span class="small muted">${g.live ? '<span class="live-dot"></span> playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></div>
+      <button class="btn ${g.live ? 'gold' : 'green'} block big" data-groom="${g.code}">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for the group'}</button>
+      <div class="grp-members">${g.members.map((m) => `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${esc(m.handle)}</button>`).join('')}</div>
+      <div class="pf-form gform"><input data-addid maxlength="16" placeholder="Add a friend by player ID" autocapitalize="none" aria-label="Friend's player ID" /><button class="btn" data-add="${g.code}">Add</button></div>
+      <div class="grp-foot"><span class="small muted">Join code <b class="gcode">${g.code}</b></span><button class="btn sm ghost" data-gcopy="${g.code}">Copy</button><span class="spacer"></span><button class="btn sm ghost" data-gleave="${g.code}">Leave</button></div>
+    </div>`;
+    box.innerHTML = `<h2>Groups</h2>${groups.length ? groups.map(card).join('') : '<p class="small muted">Make a group for your crew. Then anyone in it can start a room for everyone with one tap, and it shows up on their home screens.</p>'}
+      <div class="grp-new">
+        <div class="pf-form gform"><input id="gName" maxlength="30" placeholder="New group name" aria-label="New group name" /><button class="btn gold" id="gCreate">Create</button></div>
+        <div class="pf-form gform"><input id="gJoin" maxlength="6" placeholder="Group code" autocapitalize="characters" aria-label="Group code" /><button class="btn" id="gJoinBtn">Join</button></div>
+      </div>`;
+    box.onclick = onStatsClick;
     $('#gCreate').onclick = async () => {
       const name = $('#gName').value.trim();
       if (name.length < 2) return toast('Give the group a name');
       const r = await call('group:create', { userId, name });
-      if (r.ok) { ui.openGroup = r.code; toast(`Group made. Share the code ${r.code} or add friends by their ID.`, true); loadProfile(); }
+      if (r.ok) { toast(`Group made. Share the code ${r.code} or add friends by their ID.`, true); loadProfile(); }
     };
     $('#gJoinBtn').onclick = async () => {
       const r = await call('group:join', { userId, code: $('#gJoin').value });
-      if (r.ok) { ui.openGroup = r.code; toast(`You're in ${r.name}.`, true); loadProfile(); }
+      if (r.ok) { toast(`You're in ${r.name}.`, true); loadProfile(); }
     };
   }
   async function onStatsClick(e) {
@@ -2652,12 +2673,11 @@
     }
   }
 
-  // ---------- emoji reactions ----------
-  // One tap sends; each person can send one every 2 s (server enforces it too). The same emoji
-  // from the same person within a few seconds bumps a counter instead of adding another bubble,
-  // and at most 6 bubbles are on screen, so spamming can't take over the screen.
-  const REACTIONS = ['🔥', '😂', '💸', '😱', '👏', '🤡'];
-  const react = { open: false, hidden: localStorage.getItem('ipl_react_off') === '1', last: 0, live: new Map() };
+  // ---------- reactions, banter, floating comments ----------
+  // Four fixed reaction buttons on the right edge plus 💬 for one-tap banter lines. Reactions,
+  // banter and short chat messages float up everyone's screen, see-through, and fade out.
+  // One reaction or banter every 2 s per person; floating chat one every 5 s (server enforces both).
+  const react = { hidden: localStorage.getItem('ipl_react_off') === '1', last: 0, live: new Map(), banterOpen: false };
   function renderReactBar() {
     let el = $('#reactBar');
     if (!S || !S.me) { el?.remove(); return; }
@@ -2668,31 +2688,38 @@
       el.onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.dataset.r === 'toggle') { react.open = !react.open; return renderReactBar(); }
-        if (b.dataset.r === 'hide') {
-          react.hidden = !react.hidden;
-          localStorage.setItem('ipl_react_off', react.hidden ? '1' : '0');
-          if (react.hidden) $('#reactFloat')?.replaceChildren();
-          toast(react.hidden ? 'Reactions hidden' : 'Reactions on');
-          return renderReactBar();
-        }
+        if (b.dataset.r === 'banter') { react.banterOpen = !react.banterOpen; return drawReactBar(el); }
         const now = Date.now();
         if (now - react.last < 2000) return;
         react.last = now;
-        call('react', { emoji: b.dataset.r });
+        if (b.dataset.b != null) { call('banter', { i: Number(b.dataset.b) }, true); react.banterOpen = false; drawReactBar(el); }
+        else call('react', { emoji: b.dataset.r }, true);
         el.classList.add('cool');
         setTimeout(() => el.classList.remove('cool'), 2000);
       };
     }
-    el.innerHTML = react.open
-      ? `<div class="react-tray">${REACTIONS.map((x) => `<button data-r="${x}" aria-label="React ${x}">${x}</button>`).join('')}
-         <button data-r="hide" class="react-hide" title="${react.hidden ? 'Show reactions' : 'Hide reactions'}">${react.hidden ? '👁' : '🙈'}</button><button data-r="toggle" class="react-x" aria-label="Close">✕</button></div>`
-      : `<button data-r="toggle" class="react-fab" aria-label="Reactions">😀</button>`;
+    if (!el.dataset.drawn) drawReactBar(el);
   }
+  function drawReactBar(el) {
+    el.dataset.drawn = '1';
+    const R = META.reactions || ['🔥', '😂', '💸', '🤡'];
+    const B = META.banter || [];
+    el.innerHTML = `${react.banterOpen && B.length ? `<div class="banter-pop">${B.map((x, i) => `<button data-b="${i}">${esc(x)}</button>`).join('')}</div>` : ''}
+      <div class="react-col">${R.map((x) => `<button data-r="${x}" aria-label="React ${x}">${x}</button>`).join('')}
+      ${B.length ? `<button data-r="banter" class="${react.banterOpen ? 'on' : ''}" aria-label="Banter lines">💬</button>` : ''}</div>`;
+  }
+  const floatBox = (id) => {
+    let box = $(`#${id}`);
+    if (!box) { box = document.createElement('div'); box.id = id; document.body.appendChild(box); }
+    return box;
+  };
+  const badge = (r) => {
+    const t = r.team ? T.get(r.team) : null;
+    return `<span class="rn" style="${t ? `background:${t.color};color:${t.text}` : ''}">${esc(r.team || r.name.slice(0, 6))}</span>`;
+  };
   socket.on('react', (r) => {
     if (react.hidden) return;
-    let box = $('#reactFloat');
-    if (!box) { box = document.createElement('div'); box.id = 'reactFloat'; document.body.appendChild(box); }
+    const box = floatBox('reactFloat');
     const key = `${r.userId}:${r.emoji}`;
     const live = react.live.get(key);
     if (live && live.el.isConnected) {
@@ -2704,13 +2731,21 @@
       return;
     }
     while (box.children.length >= 6) box.firstElementChild.remove();
-    const t = r.team ? T.get(r.team) : null;
     const el = document.createElement('div');
     el.className = 'rbubble';
-    el.innerHTML = `<span class="re">${r.emoji}</span><span class="rn" style="${t ? `background:${t.color};color:${t.text}` : ''}">${esc(r.team || r.name.slice(0, 6))}</span><span class="rc"></span>`;
+    el.innerHTML = `<span class="re">${r.emoji}</span>${badge(r)}<span class="rc"></span>`;
     box.appendChild(el);
-    const entry = { el, n: 1, t: setTimeout(() => { el.remove(); react.live.delete(key); }, 3200) };
-    react.live.set(key, entry);
+    react.live.set(key, { el, n: 1, t: setTimeout(() => { el.remove(); react.live.delete(key); }, 3200) });
+  });
+  socket.on('float', (f) => {
+    if (react.hidden || !S) return;
+    const box = floatBox('commentFloat');
+    while (box.children.length >= 3) box.firstElementChild.remove();
+    const el = document.createElement('div');
+    el.className = `fbubble ${f.kind}`;
+    el.innerHTML = `${badge(f)}<span class="fname">${esc(f.name)}</span><span class="ftext">${esc(f.text)}</span>`;
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 3600);
   });
 
   // ---------- shareable team card ----------

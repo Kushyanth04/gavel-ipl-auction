@@ -7,7 +7,9 @@ const store = require('./db');
 const { PLAYERS } = require('./data/players');
 const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
-const REACTIONS = ['🔥', '😂', '💸', '😱', '👏', '🤡'];
+const REACTIONS = ['🔥', '😂', '💸', '🤡'];
+// one-tap banter lines that float up with the sender's team and name
+const BANTER = ['Paisa barbaad 💸', 'Steal deal! 🤑', 'Overpaid much? 😂', 'Enti ra idi? 🤦'];
 const { LineupError } = require('./game/lineup');
 const { buildPrompt, parseReply, heuristicJudge } = require('./game/judge');
 
@@ -141,7 +143,7 @@ app.use(express.json());
 app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig() });
+  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig(), reactions: REACTIONS, banter: BANTER });
 });
 app.get('/api/ice', async (_req, res) => {
   const list = await iceServers();
@@ -244,9 +246,31 @@ io.on('connection', (socket) => {
 
   handle('team:pick', ({ team }) => needRoom().pickTeam(userId, team ?? null));
   handle('settings:update', (patch) => needRoom().updateSettings(userId, patch));
-  handle('chat', ({ text }) => needRoom().addChat(userId, text));
-  // Emoji reactions: relayed live, never stored. One per person every 2 seconds.
+  // Chat: short messages also float across everyone's screen for a few seconds (one every 5 s each)
+  let lastFloat = 0;
+  handle('chat', ({ text }) => {
+    const r = needRoom();
+    r.addChat(userId, text);
+    const t = String(text || '').trim();
+    const now = Date.now();
+    if (t && t.length <= 40 && now - lastFloat >= 5000) {
+      lastFloat = now;
+      const m = r.members.get(userId);
+      io.to(`room:${r.code}`).emit('float', { kind: 'chat', text: t, userId, name: m?.name || '', team: m?.team || null });
+    }
+  });
+  // Emoji reactions and banter: relayed live, never stored. One per person every 2 seconds.
   let lastReact = 0;
+  handle('banter', ({ i }) => {
+    const r = needRoom();
+    const line = BANTER[Number(i)];
+    if (!line) throw new GameError('Unknown line.');
+    const now = Date.now();
+    if (now - lastReact < 2000) return { throttled: true };
+    lastReact = now;
+    const m = r.members.get(userId);
+    io.to(`room:${r.code}`).emit('float', { kind: 'banter', text: line, userId, name: m?.name || '', team: m?.team || null });
+  });
   handle('react', ({ emoji }) => {
     const r = needRoom();
     if (!REACTIONS.includes(emoji)) throw new GameError('Unknown reaction.');

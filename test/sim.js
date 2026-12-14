@@ -53,6 +53,21 @@ function bot(name) {
   await sleep(200);
   assert(b.reacts.length === 1 && c.reacts.length === 1 && b.reacts[0].emoji === '🔥', 'reaction reached the others');
   assert((await a.call('react', { emoji: '😂' })).throttled, 'reactions throttled');
+  assert(!(await a.call('react', { emoji: '👏' })).ok, 'only the four reactions');
+  // banter lines and short chat float up everyone's screen with the sender
+  {
+    const floats = [];
+    b.s.on('float', (f) => floats.push(f));
+    await sleep(2100);
+    assert((await a.call('banter', { i: 0 })).ok, 'banter');
+    assert(!(await a.call('banter', { i: 9 })).ok, 'unknown banter line');
+    await a.call('chat', { text: 'Bumrah is mine' });
+    await a.call('chat', { text: 'second one too soon' });
+    await a.call('chat', { text: 'x'.repeat(60) });
+    await sleep(200);
+    assert(floats.some((f) => f.kind === 'banter' && f.text.includes('Paisa') && f.name === 'Kush'), 'banter floats with sender');
+    assert(floats.filter((f) => f.kind === 'chat').length === 1 && floats.find((f) => f.kind === 'chat').text === 'Bumrah is mine', 'one short chat floats per 5 s');
+  }
   const notHost = await b.call('auction:start');
   assert(!notHost.ok, 'non-host cannot start');
   await a.call('settings:update', { openTimer: 3, bidTimer: 3, warBonus: 1, gap: 1, poolSize: 'quick' });

@@ -471,22 +471,33 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .award-player { font-weight: 800; font-size: 20px; margin-top: 6px; line-height: 1.2; }
 .post-card.champion h2 { font-stretch: 112%; }
 
-/* reactions */
-#reactBar { position: fixed; right: 12px; bottom: 70px; z-index: 41; }
-#reactBar .react-fab { width: 48px; height: 48px; border-radius: 50%; font-size: 24px; background: rgba(15,44,34,.94); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
-#reactBar .react-tray { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 28px; background: rgba(15,44,34,.96); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
-#reactBar .react-tray button { width: 42px; height: 42px; border-radius: 50%; font-size: 22px; background: transparent; }
-#reactBar .react-tray button:hover { background: var(--panel-2); }
-#reactBar .react-hide, #reactBar .react-x { font-size: 16px !important; color: var(--muted); }
-#reactBar.cool .react-tray button[data-r]:not(.react-hide):not(.react-x) { opacity: .35; }
-#reactFloat { position: fixed; right: 70px; bottom: 120px; z-index: 39; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
-.rbubble { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px; background: rgba(15,44,34,.9); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: rise 3.2s ease-out forwards; }
+/* reactions: fixed column on the right edge */
+#reactBar { position: fixed; right: 10px; bottom: 76px; z-index: 41; display: flex; align-items: flex-end; gap: 8px; }
+#reactBar .react-col { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 26px; background: rgba(15,44,34,.72); backdrop-filter: blur(8px); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+#reactBar .react-col button { width: 40px; height: 40px; border-radius: 50%; font-size: 21px; background: transparent; border: 0; cursor: pointer; transition: transform .12s; }
+#reactBar .react-col button:active { transform: scale(1.25); }
+#reactBar .react-col button.on { background: var(--line-2); }
+#reactBar.cool .react-col button:not([data-r="banter"]) { opacity: .35; }
+#reactBar.cool .banter-pop button { opacity: .35; }
+.banter-pop { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.banter-pop button { padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(15,44,34,.94); color: var(--text); font: inherit; font-weight: 650; font-size: 14px; text-align: right; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow); }
+/* floating reactions (right lane) and comments (left lane): see-through so the bid stays readable */
+#reactFloat { position: fixed; right: 62px; bottom: 130px; z-index: 39; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+#commentFloat { position: fixed; left: 12px; bottom: 140px; z-index: 39; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; max-width: min(72vw, 420px); }
+.rbubble { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px; background: rgba(15,44,34,.55); backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,.08); animation: rise 3.2s ease-out forwards; }
 .rbubble .re { font-size: 26px; line-height: 1; }
-.rbubble .rn { font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 6px; background: var(--panel-2); }
+.rn { font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 6px; background: var(--panel-2); flex-shrink: 0; }
 .rbubble .rc { font-size: 13px; font-weight: 800; color: var(--amber); }
-@keyframes rise { 0% { opacity: 0; transform: translateY(14px); } 10% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-46px); } }
-@media (prefers-reduced-motion: reduce) { .rbubble { animation: none; } }
-@media (max-width: 520px) { #reactBar { right: 8px; bottom: 64px; } #reactFloat { right: 62px; } }
+.fbubble { display: flex; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; border-radius: 16px; background: rgba(15,44,34,.6); backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,.08); animation: floatUp 3.6s ease-out forwards; font-size: 14px; }
+.fbubble.banter { border-color: rgba(255,182,39,.45); }
+.fbubble .fname { font-weight: 750; white-space: nowrap; }
+.fbubble .ftext { min-width: 0; overflow-wrap: anywhere; }
+@keyframes floatUp { 0% { opacity: 0; transform: translateY(16px); } 10% { opacity: .95; transform: none; } 75% { opacity: .9; } 100% { opacity: 0; transform: translateY(-70px); } }
+@keyframes rise { 0% { opacity: 0; transform: translateY(14px); } 10% { opacity: .95; transform: none; } 80% { opacity: .9; } 100% { opacity: 0; transform: translateY(-46px); } }
+@media (prefers-reduced-motion: reduce) { .rbubble, .fbubble { animation: fadeOut 3.4s ease-out forwards; } }
+@keyframes fadeOut { 0%, 70% { opacity: .9; } 100% { opacity: 0; } }
+@media (max-width: 520px) { #reactBar { right: 4px; bottom: 70px; } #reactBar .react-col { padding: 3px; } #reactBar .react-col button { width: 34px; height: 34px; font-size: 18px; } #reactFloat { right: 50px; } }
+
 
 /* reclaim a seat */
 .seat-box { margin-top: 14px; padding: 12px; border-radius: var(--r-md); border: 1px dashed var(--line-2); }
@@ -707,3 +718,20 @@ table.pts .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 @keyframes starFade { 0% { opacity: 1; } 100% { opacity: 0; } }
 .chip.mystar { animation: mystarIn .8s ease-in-out 2; }
 @keyframes mystarIn { 50% { background: rgba(255,182,39,.25); } }
+
+/* groups card */
+.groups-box { margin-bottom: 14px; }
+.groups-box h2 { margin: 0 0 10px; }
+.grp { border: 1px solid var(--line-2); border-radius: 14px; padding: 12px; margin-bottom: 10px; display: grid; gap: 10px; }
+.grp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.grp-head .live-dot { display: inline-block; vertical-align: middle; }
+.grp-members { display: flex; flex-wrap: wrap; gap: 6px; }
+.grp-members .chip { cursor: pointer; border: 1px solid var(--line-2); font: inherit; font-size: 13px; }
+.grp-foot { display: flex; align-items: center; gap: 6px; }
+.grp-new { display: grid; gap: 8px; margin-top: 4px; }
+.grp .gform, .grp-new .gform { margin-top: 0; }
+/* leaderboards fit a phone without sideways scrolling */
+.gboard { table-layout: auto; }
+.gboard th, .gboard td { padding: 6px 4px; }
+.gboard td.gname { font-weight: 700; max-width: 9ch; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 520px) { .gboard { font-size: 13px; } .gboard th { font-size: 11px; } }
