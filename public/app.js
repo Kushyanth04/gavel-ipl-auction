@@ -914,14 +914,14 @@
     const live = S && S.me && ['auction', 'trading', 'building'].includes(S.status);
     const asks = live && S.me.isHost ? S.takeovers || [] : [];
     const spectator = live && !S.me.team && !S.me.bot;
-    const offlineSeats = spectator && S.members.some((m) => m.team && !m.online && !m.bot);
-    if (!asks.length && (!spectator || offlineSeats || ui.takeoverHidden)) { el?.remove(); return; }
+    if (!asks.length && !spectator) { el?.remove(); return; }
     if (!el) {
       el = document.createElement('div');
       el.id = 'takeoverBox';
       document.body.appendChild(el);
       el.onclick = async (e) => {
-        if (e.target.closest('[data-x]')) { ui.takeoverHidden = true; return el.remove(); }
+        if (e.target.closest('[data-x]')) { ui.takeoverHidden = true; return renderTakeover(); }
+        if (e.target.closest('#toOpen')) { ui.takeoverHidden = false; return renderTakeover(); }
         const ask = e.target.closest('[data-ask]');
         if (ask) return call('takeover:ask', { team: ask.dataset.ask });
         if (e.target.closest('#toCancel')) return call('takeover:cancel');
@@ -937,8 +937,11 @@
     }
     const mine = (S.takeovers || []).find((r) => r.userId === S.me.userId);
     const bots = S.teams.filter((t) => t.owner?.bot);
+    el.classList.toggle('mini', !mine && !!ui.takeoverHidden);
     if (mine) {
       el.innerHTML = `<span class="small">Asked the host to take over ${teamBadge(mine.team)}. Waiting…</span><button class="btn sm ghost" id="toCancel">Cancel</button>`;
+    } else if (ui.takeoverHidden) {
+      el.innerHTML = `<button class="btn sm" id="toOpen">🎮 Play: ${bots.length ? 'take over a bot' : 'how to join'}</button>`;
     } else if (bots.length) {
       el.innerHTML = `<span class="small">You joined mid-game. Take over a bot's team to play:</span>
         ${bots.map((t) => `<button class="btn sm" data-ask="${t.code}">${teamBadge(t.code)} ${esc(t.owner.name)} <span class="muted">· ${fmt(t.purseLeft)} · ${t.count} players</span></button>`).join('')}

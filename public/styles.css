@@ -761,3 +761,7 @@ body { padding-bottom: 72px; }
 #takeoverBox .to-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 #takeoverBox .to-btns { display: flex; gap: 6px; }
 @media (min-width: 641px) { #takeoverBox { top: 76px; } }
+
+#takeoverBox.mini { top: auto; bottom: 64px; left: 50%; width: auto; padding: 4px; border-radius: 999px; }
+/* when both show, the seat-back banner sits under the take-over panel */
+#takeoverBox:not(.mini) ~ #seatBanner, body:has(#takeoverBox:not(.mini)) #seatBanner { top: auto; bottom: 64px; }
