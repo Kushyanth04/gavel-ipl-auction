@@ -49,7 +49,12 @@ function battingOrder(players) {
   return [...players].sort((a, b) => POS_ORDER[a.batPos] - POS_ORDER[b.batPos] || b.bat - a.bat);
 }
 
-// Sensible default XI: a keeper, five bowling options, then best available, within overseas cap.
+// A balanced XI, the way a captain would pick it: one keeper, at least six genuine batting
+// options, five or six bowling options (all-rounders first), within the overseas cap, batting in
+// a sensible order. The Impact Player covers whatever the XI is shortest of.
+// Used for bots and for anyone whose XI timer runs out.
+const BAT_OK = 60;  // counts as a batting option
+const BOWL_OK = 60; // counts as a bowling option
 function autoLineup(squad, settings) {
   const max = settings.maxOverseasXI ?? 4;
   const picked = [];
@@ -61,24 +66,55 @@ function autoLineup(squad, settings) {
     if (p.overseas) os++;
     return true;
   };
-  const byRating = [...squad].sort((a, b) => b.rating - a.rating);
-  const keepers = byRating.filter((p) => p.role === 'WK');
-  for (const k of keepers) if (add(k)) break;
-  const bowlers = [...squad].filter((p) => p.bowl >= 60).sort((a, b) => b.bowl - a.bowl);
-  let nb = picked.filter((p) => p.bowl >= 60).length;
-  for (const b of bowlers) {
-    if (nb >= 5) break;
-    if (add(b)) nb++;
-  }
-  for (const p of byRating) add(p);
+  const batOpts = () => picked.filter((p) => p.bat >= BAT_OK).length;
+  const bowlOpts = () => picked.filter((p) => p.bowl >= BOWL_OK).length;
+  const byBat = [...squad].filter((p) => p.role !== 'BOWL').sort((a, b) => b.bat - a.bat || b.rating - a.rating);
+  const allRounders = [...squad].filter((p) => p.role === 'AR' && p.bowl >= BOWL_OK).sort((a, b) => b.rating - a.rating);
+  const bowlers = [...squad].filter((p) => p.bowl >= BOWL_OK).sort((a, b) => b.bowl - a.bowl || b.rating - a.rating);
+  // 1. keeper: the best-batting wicketkeeper
+  add(byBat.find((p) => p.role === 'WK'));
+  // 2. the best all-rounders (they count both ways), up to two
+  for (const p of allRounders.slice(0, 2)) add(p);
+  // 3. specialist batting until there are six batting options
+  for (const p of byBat) { if (batOpts() >= 6) break; if (p.role !== 'AR') add(p); }
+  for (const p of byBat) { if (batOpts() >= 6) break; add(p); }
+  // 4. bowling until there are five options, leaving room for the rest
+  for (const p of bowlers) { if (bowlOpts() >= 5) break; add(p); }
+  // 5. fill: a sixth bowler if there's room and one is good, otherwise the best player left
+  const rest = [...squad].sort((a, b) => b.rating - a.rating);
+  if (bowlOpts() < 6) { const sixth = bowlers.find((p) => !picked.includes(p) && p.rating >= 70); if (picked.length < 11 && sixth) add(sixth); }
+  for (const p of rest) add(p);
 
   const xiPlayers = battingOrder(picked);
   const xi = xiPlayers.map((p) => p.id);
   const lead = [...picked].sort((a, b) => b.rating - a.rating);
   const fullOs = os >= max;
-  const impact = byRating.filter((p) => !xi.includes(p.id) && (!fullOs || !p.overseas)).slice(0, 5).map((p) => p.id);
+  const spare = [...squad].filter((p) => !xi.includes(p.id) && (!fullOs || !p.overseas));
+  // Impact Player: whatever the XI is shortest of
+  const needBowl = bowlOpts() < 6;
+  spare.sort((a, b) => (needBowl ? b.bowl - a.bowl : b.bat - a.bat) || b.rating - a.rating);
+  const first = spare[0];
+  const others = spare.slice(1).sort((a, b) => b.rating - a.rating);
+  const impact = [first, ...others].filter(Boolean).slice(0, 5).map((p) => p.id);
   const keeper = picked.find((p) => p.role === 'WK') || [...picked].sort((a, b) => b.bat - a.bat)[0];
   return { xi, impact, captain: lead[0]?.id ?? null, vc: lead[1]?.id ?? null, wk: keeper?.id ?? null };
 }
 
-module.exports = { xiSize, validateLineup, autoLineup, LineupError, battingOrder };
+// How strong a squad's best XI is (for bots weighing trades): ratings of the XI, minus penalties
+// for a missing keeper, too few batting or bowling options, plus a little for the Impact Player
+function xiStrength(squad, settings) {
+  if (!squad.length) return 0;
+  const lu = autoLineup(squad, settings);
+  const byId = new Map(squad.map((p) => [p.id, p]));
+  const xi = lu.xi.map((id) => byId.get(id));
+  let score = xi.reduce((a, p) => a + p.rating, 0);
+  score -= (11 - xi.length) * 60;
+  if (!xi.some((p) => p.role === 'WK')) score -= 15;
+  score -= Math.max(0, 6 - xi.filter((p) => p.bat >= BAT_OK).length) * 12;
+  score -= Math.max(0, 5 - xi.filter((p) => p.bowl >= BOWL_OK).length) * 12;
+  const imp = byId.get(lu.impact[0]);
+  if (imp) score += imp.rating * 0.3;
+  return score;
+}
+
+module.exports = { xiSize, validateLineup, autoLineup, xiStrength, LineupError, battingOrder };

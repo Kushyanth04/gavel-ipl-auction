@@ -295,6 +295,8 @@ class Room {
         givePlayers: o.get.map((id) => this.catalog.get(id)),
         getPlayers: o.give.map((id) => this.catalog.get(id)),
         cashToBot: o.cash || 0,
+        squad: this.squadPlayers(offer.to),
+        settings: this.settings,
       });
       try { this.respondTrade(m.userId, o.id, accept); } catch { /* offer changed */ }
     }, 1500 + Math.random() * 1500);

@@ -100,12 +100,30 @@ function botWantSize(personality, settings, rnd = Math.random) {
   return Math.min(settings.maxSquad, lo + extra);
 }
 
-// Trade offers to a bot: accept only if it clearly comes out ahead on paper
-function botAcceptsTrade({ givePlayers, getPlayers, cashToBot }) {
+// Trade offers to a bot. It looks at what the deal does to its best XI, not just ratings on paper:
+// - never weakens its XI for value alone, and needs a clearly better deal for its best two players
+//   or its only keeper
+// - says yes when the XI clearly improves at a fair price, or the XI holds up and it gets real value
+function botAcceptsTrade({ givePlayers, getPlayers, cashToBot, squad = null, settings = null }) {
   const val = (ps) => ps.reduce((a, p) => a + fairPrice(p.rating), 0);
   const gain = val(getPlayers) + Math.max(0, cashToBot);
   const loss = val(givePlayers) + Math.max(0, -cashToBot);
-  return gain > loss * 1.15 + 25;
+  if (!squad || !settings) return gain > loss * 1.15 + 25;
+  const { xiStrength } = require('./lineup');
+  const giveIds = new Set(givePlayers.map((p) => p.id));
+  const after = [...squad.filter((p) => !giveIds.has(p.id)), ...getPlayers];
+  if (after.length < Math.min(settings.minSquad, squad.length)) return false; // would leave it short
+  const before = xiStrength(squad, settings);
+  const nowXi = xiStrength(after, settings);
+  const top2 = [...squad].sort((a, b) => b.rating - a.rating).slice(0, 2).map((p) => p.id);
+  const keepers = squad.filter((p) => p.role === 'WK');
+  const losesStar = givePlayers.some((p) => top2.includes(p.id));
+  const losesOnlyKeeper = keepers.length === 1 && giveIds.has(keepers[0].id) && !getPlayers.some((p) => p.role === 'WK');
+  if (losesOnlyKeeper) return false;
+  if (losesStar) return nowXi >= before + 2 && gain >= loss * 1.4 + 50;
+  if (nowXi >= before + 3) return gain >= loss * 0.85;
+  if (gain >= loss * 2.5 + 300 && nowXi >= before - 8) return true; // a huge overpay is worth a small dip
+  return nowXi >= before - 1 && gain >= loss * 1.15 + 25;
 }
 
 module.exports = { MAX_BOTS, BOT_NAMES, PERSONALITIES, PERSONALITY_KEYS, botMaxPrice, botMarqueeCap, botWantSize, botAcceptsTrade, roleKey };

@@ -91,19 +91,24 @@
     });
   });
 
-  function toast(text, ok = false) {
-    // the same message twice just keeps the one on screen up longer
-    const same = [...$('#toasts').children].find((x) => x.textContent === text);
+  // key: a toast with the same key replaces the one on screen (e.g. one 'outbid' card, not a stack)
+  function toast(text, ok = false, key = null, ms = 3200) {
+    const box = $('#toasts');
+    const same = [...box.children].find((x) => (key ? x.dataset.key === key : x.textContent === text));
     if (same) {
+      same.textContent = text;
+      same.className = 'toast' + (ok ? ' ok' : '');
       clearTimeout(same._t);
-      same._t = setTimeout(() => same.remove(), 3200);
+      same._t = setTimeout(() => same.remove(), ms);
       return;
     }
+    while (box.children.length >= 3) box.firstElementChild.remove();
     const el = document.createElement('div');
     el.className = 'toast' + (ok ? ' ok' : '');
+    if (key) el.dataset.key = key;
     el.textContent = text;
-    $('#toasts').appendChild(el);
-    el._t = setTimeout(() => el.remove(), 3200);
+    box.appendChild(el);
+    el._t = setTimeout(() => el.remove(), ms);
   }
   function confirmBox(title, body, okLabel = 'Confirm', danger = false) {
     return new Promise((resolve) => {
@@ -188,6 +193,7 @@
     renderReactBar();
     renderSeatBanner();
     renderTakeover();
+    renderMiniBid();
     syncWakeLock();
   });
   socket.on('fx', (fx) => {
@@ -215,7 +221,7 @@
     // outbid alert
     if (pc && c && pc.id === c.id && pc.bid?.team === S.me.team && c.bid && c.bid.team !== S.me.team) {
       navigator.vibrate?.(60);
-      toast(`Outbid by ${c.bid.team} at ${fmt(c.bid.amount)}`);
+      toast(`Outbid by ${c.bid.team} at ${fmt(c.bid.amount)}`, false, 'outbid', 1800);
     }
     if (c && c.phase === 'sold' && (!pc || pc.phase !== 'sold') && c.bid?.team === S.me.team) {
       toast(`${P.get(c.id).name} is yours for ${fmt(c.bid.amount)}!`, true);
@@ -1515,6 +1521,7 @@
         <span class="small muted">${sv.count}/${sv.total} want to skip "${esc(sv.set)}". Everyone has to agree.</span></div>`;
     }
     morph(st, html + hostBar());
+    renderMiniBid();
     bindHost(st);
     bindMission(st);
     $('#skipVoteBtn') && ($('#skipVoteBtn').onclick = () => call('set:skipvote'));
@@ -1562,6 +1569,42 @@
 
   // timer loop
   let lastTickSec = null;
+  // ---------- mini bid bar: when the big bid panel scrolls off screen ----------
+  function mainBidOffscreen() {
+    const r = $('.bidline')?.getBoundingClientRect();
+    if (!r) return false;
+    const top = Math.max(0, $('.topbar')?.getBoundingClientRect().bottom || 0) + 4;
+    return r.bottom < top || r.top > innerHeight - 60;
+  }
+  function renderMiniBid() {
+    let el = $('#miniBid');
+    const c = S?.current;
+    const show = S && S.status === 'auction' && c && c.phase === 'bidding' && view === 'auction' && mainBidOffscreen();
+    if (!show) { el?.classList.remove('on'); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'miniBid';
+      document.body.appendChild(el);
+      el.onclick = (e) => {
+        const b = e.target.closest('[data-bid]');
+        if (b) return call('bid', { amount: Number(b.dataset.bid) });
+        if (e.target.closest('.mb-info')) $('#stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+    }
+    const p = P.get(c.id);
+    const me = S.me.team ? S.teams.find((t) => t.code === S.me.team) : null;
+    const isLead = c.bid?.team === me?.code;
+    const blocked = !me || c.myBlock || S.paused || me.done || isLead;
+    el.innerHTML = `<div class="mb-info" title="Back to the auction">
+        ${c.bid ? teamBadge(c.bid.team, ';height:22px;min-width:38px;font-size:12px') : ''}
+        <span class="mb-name">${esc(p.name)}</span><span class="mb-amt led">${fmt(c.bid ? c.bid.amount : p.basePrice)}</span><span class="mb-secs led" id="mbSecs"></span></div>
+      ${me ? `<button class="btn green mb-bid" data-bid="${c.minBid}" ${blocked ? 'disabled' : ''}>${isLead ? 'Yours' : `BID ${fmt(c.minBid)}`}</button>` : ''}`;
+    el.classList.add('on');
+    tickTimer();
+  }
+  let mbRaf = 0;
+  addEventListener('scroll', () => { if (mbRaf) return; mbRaf = setTimeout(() => { mbRaf = 0; renderMiniBid(); }, 60); }, { passive: true, capture: true });
+
   function tickTimer() {
     const c = S?.current;
     const num = $('#tnum');
@@ -1580,6 +1623,8 @@
     ring.setAttribute('stroke', secs <= 2 ? '#E2483D' : secs <= 4 ? '#FF8A1F' : '#FFB627');
     const going = $('#going');
     if (going) going.textContent = c.phase === 'bidding' && c.bid && !S.paused ? (secs === 2 ? 'Going once' : secs === 1 ? 'Going twice' : '') : '';
+    const mbs = $('#mbSecs');
+    if (mbs) { mbs.textContent = c.phase === 'bidding' ? secs : ''; mbs.classList.toggle('hot', secs <= 2); }
     if (c.phase === 'bidding' && !S.paused && secs <= 3 && secs > 0 && secs !== lastTickSec) sfx.tick();
     lastTickSec = secs;
   }
@@ -2033,7 +2078,7 @@
     const r = S.result;
     if (!r) return;
     const fresh = setView('results', `${topbar('<button class="btn sm" id="newRoom">New room</button>')}<div class="page"><div id="postPanel"></div><div id="resultsPage"></div>
-      <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div></div>`);
+      <div class="card" style="margin-top:14px"><div class="tabs" id="tabsHead"></div><div id="tabBody"></div></div><div id="postBottom"></div></div>`);
     if (fresh) {
       bindTopbar();
       ui.resultTs = null;
@@ -2257,15 +2302,30 @@
         <span class="small muted" style="margin-left:6px">${yes} yes · ${no} no · ${owners.length - yes - no} waiting</span>
         ${S.me.isHost ? '<div class="spacer"></div><button class="btn sm" id="closeVote">Close vote now</button>' : ''}</div></div>`;
     } else if (S.ended) {
-      html = `<div class="card pad post-card" style="text-align:center"><h2 style="font-size:28px">Game over. GG 🏏</h2><p class="muted small">Start a new room anytime with the button up top.</p></div>`;
+      html = `<div class="card pad post-card" style="text-align:center"><h2 style="font-size:28px">Game over. GG 🏏</h2><p class="muted small">Start a new room anytime with the button up top.</p>
+        ${S.me.isHost ? '<div class="row" style="justify-content:center;margin-top:10px"><button class="btn red" data-endroom>⛔ End room for everyone</button></div>' : ''}</div>`;
     } else if (S.final) {
       const lead = S.standings?.[0];
       const lt = lead && S.teams.find((t) => t.code === lead.team);
       html = `<div class="card pad post-card"><div class="row wrap"><div class="grow"><h2 style="font-size:28px">That's game ${S.gameNo}</h2>
         <p class="muted small" style="margin:4px 0 0">${lt ? `${esc(lt.owner?.name || lt.code)} (${lt.code}) tops the room table with ${lead.points} points. ` : ''}${S.me.isHost ? 'Play another game in this room (the table carries on) or end it here.' : 'Waiting for the host to start another game or end it.'}</p></div>
-        ${S.me.isHost ? '<div class="row wrap"><button class="btn gold" id="restartBtn">🔁 New game, same room</button><button class="btn red" id="endGameBtn">End game</button></div>' : ''}</div></div>`;
+        ${S.me.isHost ? '<div class="row wrap"><button class="btn gold" id="restartBtn">🔁 New game, same room</button><button class="btn red" id="endGameBtn">End game</button><button class="btn red" data-endroom>⛔ End room</button></div>' : ''}</div></div>`;
     }
     morph(box, html);
+    // the same choices again at the very end of the results, so nobody has to scroll back up
+    const bottom = $('#postBottom');
+    if (bottom) {
+      const host = S.me.isHost && S.final && !ui.reveal;
+      morph(bottom, host ? `<div class="card pad post-bottom"><div class="small muted">${S.ended ? 'Game over.' : `That's game ${S.gameNo}.`} What next?</div><div class="row wrap">
+          ${S.ended ? '' : '<button class="btn gold" id="restartBtn2">🔁 New game, same room</button><button class="btn red" id="endGameBtn2">End game</button>'}<button class="btn red" data-endroom>⛔ End room</button></div></div>`
+        : S.final && !ui.reveal ? `<div class="card pad post-bottom"><div class="small muted">${S.ended ? 'Game over. GG 🏏' : 'Waiting for the host: another game, or end it here.'}</div><button class="btn" id="homeBtn2">Home</button></div>` : '');
+      $('#restartBtn2') && ($('#restartBtn2').onclick = () => $('#restartBtn')?.click());
+      $('#endGameBtn2') && ($('#endGameBtn2').onclick = () => $('#endGameBtn')?.click());
+      $('#homeBtn2') && ($('#homeBtn2').onclick = () => exitRoom());
+    }
+    document.querySelectorAll('#postPanel [data-endroom], #postBottom [data-endroom]').forEach((b) => (b.onclick = async () => {
+      if (await confirmBox('End this room for everyone?', 'Everyone goes back to the home screen and the room is closed. Finished games stay in everyone\'s history.', 'End room', true)) call('room:end', { userId, code: S.code });
+    }));
     box.querySelectorAll('[data-vote]').forEach((b) => (b.onclick = () => call('vote', { yes: b.dataset.vote === '1' })));
     $('#closeVote') && ($('#closeVote').onclick = async () => {
       if (await confirmBox('Close the vote?', 'Counts the votes so far. Ties mean no trade window.', 'Close vote')) call('host:closeVote');

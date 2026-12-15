@@ -124,5 +124,20 @@ const verdict = (code, extra = {}) => ({
   assert(chk('marquee2', { buys: [buy(P('Virat Kohli'), 500, { set: 'Marquee 1' }), buy(P('Jasprit Bumrah'), 500, { set: 'Marquee 2' })] }).done, 'marquee2');
   console.log('missions ok:', Object.values(asg).join(', '));
 
+  // ---- auto XI is balanced (the judge roasted a bot XI with a bowler at 5) ----
+  {
+    const { autoLineup } = require('../src/game/lineup');
+    const { DEFAULT_SETTINGS } = require('../src/game/constants');
+    const sq = ['Prabhsimran Singh', 'Pathum Nissanka', 'Varun Chakaravarthy', 'Nathan Ellis', 'Mayank Yadav', 'Khaleel Ahmed', 'Fazalhaq Farooqi', 'Rovman Powell', 'Rahul Tewatia', 'Nitish Rana', 'Karun Nair', 'Rahul Tripathi', 'Shahbaz Ahmed', 'Digvesh Rathi', 'Dhruv Jurel'].map(P);
+    const lu = autoLineup(sq, DEFAULT_SETTINGS);
+    const xi = lu.xi.map((id) => sq.find((p) => p.id === id));
+    assert(xi.length === 11 && xi.filter((p) => p.overseas).length <= 4, 'legal XI');
+    assert(xi.filter((p) => p.bat >= 60).length >= 6, 'six batting options');
+    assert(xi.filter((p) => p.bowl >= 60).length >= 5, 'five bowling options');
+    assert(xi.some((p) => p.role === 'WK'), 'a keeper');
+    assert(xi.slice(0, 6).every((p) => p.bat >= 60), 'no specialist bowler in the top six: ' + xi.map((p) => p.name).join(', '));
+    console.log('auto XI ok:', xi.map((p) => p.name.split(' ').slice(-1)[0]).join(', '));
+  }
+
   console.log('\nJUDGE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
