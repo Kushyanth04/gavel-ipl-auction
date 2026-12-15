@@ -120,7 +120,17 @@ After any research, end your reply with ONE JSON object in exactly this shape. P
 // Finds the verdict JSON in a chatbot reply, even with research notes, code fences or
 // citations around it
 function extractJson(text) {
-  const cleaned = String(text || '').replace(/```(?:json)?/gi, '').replace(/[“”]/g, '"');
+  const base = String(text || '').replace(/```(?:json)?/gi, '').replace(/[“”]/g, '"').replace(/ /g, ' ');
+  // Chat apps that show the reply as formatted text escape characters when it is copied
+  // ("\[", "\]", "\_", "\*"). Those aren't valid JSON escapes, so try with them undone first.
+  const unescaped = base.replace(/\\([\[\]_*#>~|+!(){}`.-])/g, '$1');
+  for (const cleaned of unescaped === base ? [base] : [unescaped, base]) {
+    const obj = findJson(cleaned);
+    if (obj) return obj;
+  }
+  throw new Error('No verdict JSON found');
+}
+function findJson(cleaned) {
   const starts = [];
   for (let i = 0; i < cleaned.length; i++) if (cleaned[i] === '{' && /^\{\s*"/.test(cleaned.slice(i, i + 40))) starts.push(i);
   const ends = [];
@@ -135,7 +145,7 @@ function extractJson(text) {
       } catch { /* keep looking */ }
     }
   }
-  throw new Error('No verdict JSON found');
+  return null;
 }
 
 function normalise(result, entries) {

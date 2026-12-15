@@ -46,6 +46,10 @@ const verdict = (code, extra = {}) => ({
   assert(r.winner === 'MI' && r.teams[0].team === 'MI' && r.teams[1].bestBuy === 'Kuldeep at 2 Cr' && typeof r.teams[0].bench === 'string', 'parses messy answer ' + JSON.stringify(r).slice(0, 200));
   const lower = parseReply(JSON.stringify(verdict('gav-7q3x', { teams: verdict('').teams.map((t) => ({ ...t, team: t.team.toLowerCase() })) })), entries, 'GAV-7Q3X');
   assert(lower.teams.length === 2 && lower.teams.every((t) => !t.note), 'case-insensitive codes');
+  // copied from a chat app that escapes [ ] _ * when you copy formatted text
+  const escaped = 'Worked for 1m 37s\n\n' + JSON.stringify(verdict('GAV-7Q3X')).replace(/\[/g, '\\[').replace(/\]/g, '\\]').replace(/_/g, '\\_');
+  const esc = parseReply(escaped, entries, 'GAV-7Q3X');
+  assert(esc.winner === 'MI' && esc.teams.length === 2 && esc.teams.every((t) => !t.note) && esc.teams[0].strengths.length, 'escaped brackets from a copied answer');
   let err = null;
   try { parseReply(JSON.stringify(verdict('GAV-AAAA')), entries, 'GAV-7Q3X'); } catch (e) { err = e.message; }
   assert(/older prompt/.test(err || ''), 'wrong code rejected: ' + err);
