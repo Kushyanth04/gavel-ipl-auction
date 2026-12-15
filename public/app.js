@@ -1595,12 +1595,13 @@
     const me = S.me.team ? S.teams.find((t) => t.code === S.me.team) : null;
     const isLead = c.bid?.team === me?.code;
     const blocked = !me || c.myBlock || S.paused || me.done || isLead;
-    el.innerHTML = `<div class="mb-info" title="Back to the auction">
+    const html = `<div class="mb-info" title="Back to the auction">
         ${c.bid ? teamBadge(c.bid.team, ';height:22px;min-width:38px;font-size:12px') : ''}
         <span class="mb-name">${esc(p.name)}</span><span class="mb-amt led">${fmt(c.bid ? c.bid.amount : p.basePrice)}</span><span class="mb-secs led" id="mbSecs"></span></div>
       ${me ? `<button class="btn green mb-bid" data-bid="${c.minBid}" ${blocked ? 'disabled' : ''}>${isLead ? 'Yours' : `BID ${fmt(c.minBid)}`}</button>` : ''}`;
-    el.classList.add('on');
-    tickTimer();
+    // only touch the bar when something changed, so it doesn't jump while you scroll
+    if (el._html !== html) { el.innerHTML = html; el._html = html; tickTimer(); }
+    if (!el.classList.contains('on')) el.classList.add('on');
   }
   let mbRaf = 0;
   addEventListener('scroll', () => { if (mbRaf) return; mbRaf = setTimeout(() => { mbRaf = 0; renderMiniBid(); }, 60); }, { passive: true, capture: true });

@@ -767,10 +767,11 @@ body { padding-bottom: 72px; }
 #takeoverBox:not(.mini) ~ #seatBanner, body:has(#takeoverBox:not(.mini)) #seatBanner { top: auto; bottom: 64px; }
 
 /* mini bid bar when the big bid panel is scrolled away */
-#miniBid { position: fixed; left: 50%; bottom: 62px; transform: translate(-50%, 160%); z-index: 44; display: flex; align-items: center; gap: 8px;
+#miniBid { position: fixed; left: 50%; bottom: 62px; transform: translate(-50%, 24px); z-index: 44; display: flex; align-items: center; gap: 8px;
   width: min(560px, calc(100vw - 16px)); padding: 6px 6px 6px 10px; border-radius: 16px; background: rgba(12,32,25,.97); border: 1px solid rgba(255,182,39,.45);
-  box-shadow: var(--shadow); transition: transform .2s ease; pointer-events: none; }
-#miniBid.on { transform: translate(-50%, 0); pointer-events: auto; }
+  box-shadow: var(--shadow); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform .18s ease, opacity .18s ease, visibility 0s linear .18s; }
+#miniBid.on { transform: translate(-50%, 0); opacity: 1; visibility: visible; pointer-events: auto; transition: transform .18s ease, opacity .18s ease, visibility 0s; }
 #miniBid .mb-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 #miniBid .mb-name { font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #miniBid .mb-amt { color: var(--amber); font-size: 17px; white-space: nowrap; }
