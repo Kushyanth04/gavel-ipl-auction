@@ -19,15 +19,9 @@
   const pts = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   const FLAGS = { IND: '🇮🇳', AUS: '🇦🇺', ENG: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', SA: '🇿🇦', NZ: '🇳🇿', WI: '🌴', AFG: '🇦🇫', SL: '🇱🇰', BAN: '🇧🇩', IRE: '🇮🇪', ZIM: '🇿🇼' };
   const roleLabel = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? 'Spinner' : 'Pacer') : { BAT: 'Batter', WK: 'Keeper', AR: 'All-rounder' }[p.role]);
-  // New look (icon set + flatter cards): ?look=new turns it on for this phone, ?look=old turns it off
-  const LOOK = (() => {
-    try {
-      const q = new URLSearchParams(location.search).get('look');
-      if (q === 'new' || q === 'old') localStorage.setItem('ipl_look', q);
-      return localStorage.getItem('ipl_look') || 'old';
-    } catch { return 'old'; }
-  })();
-  const NEW_LOOK = LOOK === 'new' && !!window.GavelIcons;
+  // Gavel icon set + flatter cards (the old emoji look is gone)
+  try { localStorage.removeItem('ipl_look'); } catch {}
+  const NEW_LOOK = !!window.GavelIcons;
   if (NEW_LOOK) document.documentElement.classList.add('look-new');
   const roleIcon = (p) => (NEW_LOOK
     ? GavelIcons.svg(p.role === 'BOWL' ? (p.bowlType === 'S' ? 'spin' : 'pace') : { BAT: 'bat', WK: 'gloves', AR: 'allround' }[p.role] || 'bat')
@@ -1498,7 +1492,7 @@
       <div class="player-hero" data-key="p${c.id}"><div>
         <div class="player-name">${p.mystery ? '❓ Mystery player' : esc(p.name)}</div>
         ${p.desc ? `<div class="player-desc">${esc(p.desc)}</div>` : ''}
-        <div class="player-meta">${p.mystery ? '<span class="chip mystery">Name and country revealed at the hammer</span>' : `<span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span>`}${c.mystery && !p.mystery ? '<span class="chip gold">Mystery player revealed</span>' : ''}<span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
+        <div class="player-meta">${p.mystery ? '<span class="chip mystery">Name revealed at the hammer</span>' : `<span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span>`}${c.mystery && !p.mystery ? '<span class="chip gold">Mystery player revealed</span>' : ''}<span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
           ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}${S.rtmFrom?.[p.id] ? `<span class="chip rtm">RTM: ${S.rtmFrom[p.id]}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}${S.myWishlist?.includes(p.id) ? '<span class="chip mystar">★ Your star is up</span>' : ''}</div>
       </div>
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>

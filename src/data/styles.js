@@ -115,7 +115,8 @@ function describe(p) {
   if (p.role === 'AR') {
     const kind = p.bat >= p.bowl + 8 ? 'batting all-rounder' : p.bowl >= p.bat + 8 ? 'bowling all-rounder' : 'all-rounder';
     const parts = [kind];
-    if (handTxt) parts.push(`${handTxt} bat`);
+    const batAs = { top: 'top-order bat', mid: 'middle-order bat', fin: 'finisher', tail: 'lower-order bat' }[p.batPos] || 'bat';
+    parts.push(`${handTxt ? handTxt + ' ' : ''}${batAs}`);
     if (bowlTxt) parts.push(STYLE_NAMES[style] ? bowlTxt : `bowls ${bowlTxt}`);
     return cap(parts.join(', '));
   }

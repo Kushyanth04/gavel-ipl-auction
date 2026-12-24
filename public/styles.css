@@ -862,3 +862,30 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .look-new .player-hero { padding: 20px 24px 6px; }
 .look-new .player-name .gi { width: .8em; height: .8em; vertical-align: -0.06em; color: var(--os); }
 .look-new .chip.mystery { border: 1px dashed var(--line-2); background: none; }
+
+/* Icon colours. Each colour means one thing across the game: gold for winning, purple for
+   the hidden and the predicted (oracle, mission, mystery), green for done, red for stop.
+   Trophy, crown and oracle get a soft glow. Icons inside filled buttons keep the button's ink. */
+.look-new .gi-trophy, .look-new .gi-crown, .look-new .gi-medal, .look-new .gi-starOn,
+.look-new .gi-bolt, .look-new .gi-sparkle { color: var(--amber); }
+.look-new .gi-trophy, .look-new .gi-crown { filter: drop-shadow(0 0 5px rgba(255,182,39,.8)); }
+.look-new .gi-oracle { color: var(--os); filter: drop-shadow(0 0 6px rgba(185,166,255,.95)); }
+.look-new .gi-mission, .look-new .gi-mystery, .look-new .gi-hidden { color: var(--os); }
+.look-new .gi-target, .look-new .gi-done, .look-new .gi-check, .look-new .gi-boxOn, .look-new .gi-up { color: var(--go); }
+.look-new .gi-close, .look-new .gi-block, .look-new .gi-rivals, .look-new .gi-down { color: #FF7A8A; }
+.look-new .gi-warn { color: var(--amber); }
+.look-new .gi-bat, .look-new .gi-gloves { color: #8FD3B4; }
+.look-new .gi-pace { color: #E58A6E; }
+.look-new .gi-spin { color: #8EC5FF; }
+.look-new .gi-allround { color: #F2C97D; }
+.look-new .btn.gold .gi, .look-new .btn.green .gi, .look-new .btn.red .gi, .look-new .bid-main .gi,
+.look-new .set-chip.wished .gi-starOn { color: inherit; filter: none; }
+
+/* Player name: clean and plain. Normal width, bold not black, tight tracking, so the LED
+   scoreboard stays the loud thing on the screen. The description sits clearly under it. */
+.look-new .player-name { font: 700 clamp(30px, 4vw, 44px)/1.08 var(--wide); font-stretch: 100%; letter-spacing: -.025em; text-wrap: balance; }
+.look-new .player-desc { margin: 10px 0 4px; font-size: 14.5px; line-height: 1.35; color: var(--muted); }
+.look-new .player-meta { margin-top: 10px; }
+.look-new .player-hero > :first-child { min-width: 0; }
+.look-new .player-name { overflow-wrap: anywhere; }
+.look-new .chip.mystery { white-space: normal; }
