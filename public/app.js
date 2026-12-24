@@ -1490,7 +1490,7 @@
     html += `<div class="stage-head"><span class="chip">${esc(c.set)}</span>${S.paused ? '<span class="chip gold">PAUSED</span>' : ''}<div class="spacer"></div>
       ${me ? `<span>You: <b style="color:var(--text)">${fmt(me.purseLeft)}</b> · ${me.count}/${S.settings.maxSquad} · OS ${me.overseas}/${S.settings.maxOverseas}${S.stage === 'mini' && S.rtmCards?.[me.code] ? ` · RTM ${S.rtmCards[me.code]}` : ''}</span>` : '<span>Spectating</span>'}</div>
       <div class="player-hero" data-key="p${c.id}"><div>
-        <div class="player-name">${p.mystery ? '❓ Mystery player' : esc(p.name)}</div>
+        <div class="player-name${!p.mystery && p.name.length > 17 ? ' long' : ''}">${p.mystery ? '❓ Mystery player' : esc(p.name)}</div>
         ${p.desc ? `<div class="player-desc">${esc(p.desc)}</div>` : ''}
         <div class="player-meta">${p.mystery ? '<span class="chip mystery">Name revealed at the hammer</span>' : `<span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span>`}${c.mystery && !p.mystery ? '<span class="chip gold">Mystery player revealed</span>' : ''}<span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
           ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}${S.rtmFrom?.[p.id] ? `<span class="chip rtm">RTM: ${S.rtmFrom[p.id]}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}${S.myWishlist?.includes(p.id) ? '<span class="chip mystar">★ Your star is up</span>' : ''}</div>

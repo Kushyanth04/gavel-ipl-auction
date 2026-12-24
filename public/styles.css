@@ -887,5 +887,10 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .look-new .player-desc { margin: 10px 0 4px; font-size: 14.5px; line-height: 1.35; color: var(--muted); }
 .look-new .player-meta { margin-top: 10px; }
 .look-new .player-hero > :first-child { min-width: 0; }
-.look-new .player-name { overflow-wrap: anywhere; }
+.look-new .player-name { overflow-wrap: break-word; }
 .look-new .chip.mystery { white-space: normal; }
+
+/* Player name in Big Shoulders Display: tall stadium-sign capitals */
+.look-new .player-name { font-family: 'Big Shoulders Display', var(--wide); font-weight: 800; font-size: clamp(40px, 12vw, 60px); line-height: .98; letter-spacing: .01em; text-transform: uppercase; }
+.look-new .player-name .gi { width: .62em; height: .62em; vertical-align: .02em; margin-right: .08em; }
+.look-new .player-name.long { font-size: clamp(34px, 10vw, 50px); }
