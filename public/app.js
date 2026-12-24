@@ -54,6 +54,19 @@
 
   // ---------- globals ----------
   let META = null;
+  // Line icons in the game's own style (one stroke weight, rounded ends). The reaction bar keeps emojis.
+  const ICON_PATHS = {
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    micOff: '<path d="M9 9V6a3 3 0 0 1 5.6-1.5M15 10v1a3 3 0 0 1-4.5 2.6M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.6 2.8M12 18v3M3 3l18 18"/>',
+    leave: '<path d="M14 7l5 5-5 5M19 12H9M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/>',
+    people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 5.3a3 3 0 0 1 0 5.4M18 19a6 6 0 0 0-2.6-5"/>',
+    sound: '<path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
+    soundOff: '<path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
+    stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/>',
+  };
+  const icon = (name, size = 18) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
   const P = new Map();
   // a player removed from the pool after a room was saved still shows up in old squads
   const pGet = P.get.bind(P);
@@ -281,12 +294,19 @@
       ${S ? `<button class="code-pill" id="copyCode" title="Copy invite link">${S.code}</button>` : ''}
       <span id="conn"></span><div class="spacer"></div>
       <div class="tb-extra"><span class="game-clock" id="gameClock" data-live title="Time since the auction started"></span>${right}</div>
-      ${S ? '<div class="tb-icons"><button class="btn sm ghost" id="statsBtn" title="Stats">📊</button><button class="btn sm ghost" id="peopleBtn" title="Players, sound, exit">☰</button></div>' : ''}</div>`;
+      ${S ? `<div class="tb-icons"><button class="tbtn" id="soundBtn" aria-label="${ui.muted ? 'Sound off' : 'Sound on'}" title="Game sounds ${ui.muted ? 'off' : 'on'}">${icon(ui.muted ? 'soundOff' : 'sound')}</button><button class="tbtn" id="statsBtn" aria-label="Stats" title="Stats">${icon('stats')}</button><button class="tbtn" id="peopleBtn" aria-label="Menu" title="Players, invite, exit">${icon('menu')}</button></div>` : ''}</div>`;
   }
   function bindTopbar() {
     $('#copyCode')?.addEventListener('click', share);
     $('#peopleBtn')?.addEventListener('click', openPeople);
     $('#statsBtn')?.addEventListener('click', openStats);
+    $('#soundBtn')?.addEventListener('click', (e) => {
+      ui.muted = !ui.muted;
+      localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
+      e.currentTarget.innerHTML = icon(ui.muted ? 'soundOff' : 'sound');
+      e.currentTarget.title = `Game sounds ${ui.muted ? 'off' : 'on'}`;
+      toast(ui.muted ? 'Game sounds off' : 'Game sounds on', !ui.muted, 'sound', 1400);
+    });
     tickClock();
   }
   // ---------- your starred player is up: a quiet nudge (no sound, no warning before it comes up) ----------
@@ -352,7 +372,7 @@
     const draw = () => {
       const canClaim = !S.me.isHost && hostAway() >= 30000;
       root.innerHTML = `<div class="modal-back"><div class="modal card"><div class="row"><h3 style="margin:0">Room ${S.code}</h3><div class="spacer"></div><button class="btn sm ghost" data-x="0" aria-label="Close">✕</button></div>
-        <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplMute">${ui.muted ? '🔇 Sound off' : '🔊 Sound on'}</button><button class="btn sm" id="pplFloat">${react.hidden ? '🙈 Floating off' : '💬 Floating on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
+        <div class="menu-row"><button class="btn sm" id="pplInvite">🔗 Invite link</button><button class="btn sm" id="pplFloat">${react.hidden ? '🙈 Floating off' : '💬 Floating on'}</button><button class="btn sm red" id="pplExit">⟵ Exit room</button></div>
         ${S.me.isHost ? `<div class="menu-row">${S.status === 'auction' ? '<button class="btn sm" id="pplBotSeat">🤖 Add a bot seat</button>' : ''}${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
@@ -370,11 +390,6 @@
         react.hidden = !react.hidden;
         localStorage.setItem('ipl_float_off', react.hidden ? '1' : '0');
         if (react.hidden) { $('#reactFloat')?.replaceChildren(); $('#commentFloat')?.replaceChildren(); }
-        return draw();
-      }
-      if (e.target.closest('#pplMute')) {
-        ui.muted = !ui.muted;
-        localStorage.setItem('ipl_muted', ui.muted ? '1' : '0');
         return draw();
       }
       if (e.target.closest('#pplBotSeat')) {
@@ -2173,7 +2188,7 @@
     }).join('');
   }
   function buysHtml(t) {
-    return `${t.change ? `<p class="small buy"><b>Since round 1:</b> ${esc(t.change)}</p>` : ''}${t.bench ? `<p class="small buy"><b>Bench:</b> ${esc(t.bench)}</p>` : ''}${t.bestBuy ? `<p class="small buy good"><b>Best buy:</b> ${esc(t.bestBuy)}</p>` : ''}${t.worstBuy ? `<p class="small buy bad"><b>Worst buy:</b> ${esc(t.worstBuy)}</p>` : ''}`;
+    return `${t.change ? `<p class="small buy"><b>Since round 1:</b> ${esc(t.change)}</p>` : ''}${t.bench ? `<p class="small buy"><b>Bench:</b> ${esc(t.bench)}</p>` : ''}${t.bestBuy ? `<p class="small buy good"><b>Best buy:</b> ${esc(t.bestBuy)}</p>` : ''}${t.worstBuy ? `<p class="small buy bad"><b>Worst buy:</b> ${esc(t.worstBuy)}</p>` : ''}${t.flags?.length ? `<p class="small judge-flag">Heads-up: the judge mentions ${t.flags.map((f) => `<b>${esc(f.name)}</b> (in ${esc(f.team)}'s squad)`).join(', ')}, who isn't in this squad. Treat those lines with a pinch of salt.</p>` : ''}`;
   }
   function quizHtml(q) {
     if (!q || !q.questions?.length) return '';
@@ -2599,6 +2614,18 @@
     if (!res.ok) { stopStream(); return renderVoice(); }
     voice.on = true;
     voice.self = res.self;
+    // A real phone or WhatsApp call takes the microphone away from the browser: the track is muted
+    // or ended by the system. Leave voice so the call isn't fighting Gavel, and say why.
+    for (const t of voice.stream.getAudioTracks()) {
+      t.onended = () => { if (voice.on) { voiceLeave(); toast('You left voice: another app took the microphone (a call?). Tap Join voice to come back.', false, 'vcall', 6000); } };
+      t.onmute = () => {
+        clearTimeout(voice.callTimer);
+        voice.callTimer = setTimeout(() => {
+          if (voice.on && t.muted) { voiceLeave(); toast('You left voice because a call took your microphone. Tap Join voice when you\'re back.', false, 'vcall', 6000); }
+        }, 2500);
+      };
+      t.onunmute = () => clearTimeout(voice.callTimer);
+    }
     voice.stream.getAudioTracks().forEach((t) => (t.enabled = !voice.muted));
     if (voice.muted) call('voice:mute', { muted: true }, true);
     watchLevel(res.self, voice.stream);
@@ -2748,42 +2775,61 @@
     }
   });
 
+  // Voice bar: mic button (green dot live, red dot muted), Leave right beside it, and a chip with the
+  // number of people on the call that opens the list. Only redrawn when something visible changed.
   function renderVoice() {
     const el = $('#voice');
     if (!el) return;
+    const draw = (html) => { if (el._html !== html) { el.innerHTML = html; el._html = html; } };
+    const micBtn = () => `<button class="vbtn vmic ${voice.muted ? 'muted' : 'live'}" id="vMute" aria-label="${voice.muted ? 'Unmute' : 'Mute'}" title="${voice.muted ? 'Muted: tap to talk' : 'Live: tap to mute'}">${icon(voice.muted ? 'micOff' : 'mic', 20)}<i class="vdot"></i></button>`;
+    const leaveBtn = `<button class="vbtn vleave" id="vLeave" aria-label="Leave voice" title="Leave voice">${icon('leave', 19)}</button>`;
     if (!S || !S.me) {
       // exited to the home screen but still talking
-      if (!voice.on || !voice.code) { el.innerHTML = ''; return; }
+      if (!voice.on || !voice.code) { draw(''); return; }
       const n = [...voice.peers.values()].filter((p) => p.pc.connectionState === 'connected').length;
-      el.innerHTML = `<div class="voicebar on"><button class="btn sm ${voice.muted ? 'red' : ''}" id="vMute">${voice.muted ? '🔇 Muted' : '🎤 Live'}</button>
-        <span class="small nowrap">${esc(voice.code)}${n ? ` · ${n} on call` : ''}</span>
-        <button class="btn sm" id="vBack">Back to room</button><button class="btn sm ghost" id="vLeave" title="Leave voice">✕</button></div>`;
-      $('#vMute').onclick = voiceToggleMute;
-      $('#vLeave').onclick = () => voiceLeave();
-      $('#vBack').onclick = () => { const n2 = myName(); if (n2) joinRoom(voice.code, n2); };
-      return;
-    }
-    const list = S.voice || [];
-    const who = (v) => S.members.find((m) => m.userId === v.userId);
-    const chips = list.map((v) => {
-      const m = who(v);
-      const t = m?.team ? T.get(m.team) : null;
-      const peer = voice.peers.get(v.socketId);
-      const speaking = v.socketId === voice.self ? voice.levels.get(v.socketId)?.speaking : peer?.speaking;
-      const failed = voice.on && peer?.failed;
-      const connecting = voice.on && v.socketId !== voice.self && !failed && peer?.pc.connectionState !== 'connected';
-      const initials = esc((m?.name || '?').slice(0, 2).toUpperCase());
-      const stateTxt = failed ? ' (not connected)' : connecting ? ' (connecting)' : '';
-      return `<span class="vavatar ${speaking ? 'speaking' : ''} ${connecting ? 'connecting' : ''} ${failed ? 'failed' : ''}" title="${esc(m?.name || '')}${v.muted ? ' (muted)' : ''}${stateTxt}" style="background:${t ? t.color : '#334'};color:${t ? t.text : '#fff'}">${initials}${v.muted ? '<i>🔇</i>' : ''}</span>`;
-    }).join('');
-    if (!voice.on) {
-      el.innerHTML = `<div class="voicebar"><button class="btn sm ${voice.joining ? '' : 'green'}" id="vJoin" ${voice.joining ? 'disabled' : ''}>🎙 ${voice.joining ? 'Joining…' : 'Join voice'}</button>${chips}</div>`;
-      $('#vJoin').onclick = voiceJoin;
+      draw(`<div class="voicebar on">${micBtn()}${leaveBtn}<span class="small nowrap vcount">${esc(voice.code)}${n ? ` · ${n} on call` : ''}</span><button class="btn sm" id="vBack">Back to room</button></div>`);
     } else {
-      el.innerHTML = `<div class="voicebar on"><button class="btn sm ${voice.muted ? 'red' : ''}" id="vMute">${voice.muted ? '🔇 Muted' : '🎤 Live'}</button>${chips}<button class="btn sm ghost" id="vLeave" title="Leave voice">✕</button></div>`;
-      $('#vMute').onclick = voiceToggleMute;
-      $('#vLeave').onclick = () => voiceLeave();
+      const list = S.voice || [];
+      const anySpeaking = list.some((v) => (v.socketId === voice.self ? voice.levels.get(v.socketId)?.speaking : voice.peers.get(v.socketId)?.speaking));
+      const failed = voice.on && list.some((v) => voice.peers.get(v.socketId)?.failed);
+      const chip = list.length ? `<button class="vchip ${anySpeaking ? 'speaking' : ''} ${failed ? 'failed' : ''}" id="vList" aria-label="Who's on the call">${icon('people', 17)}<span>${list.length}${voice.on ? '' : ' on call'}</span></button>` : '';
+      if (!voice.on) {
+        draw(`<div class="voicebar"><button class="btn sm ${voice.joining ? '' : 'green'}" id="vJoin" ${voice.joining ? 'disabled' : ''}>${icon('mic', 17)} ${voice.joining ? 'Joining…' : 'Join voice'}</button>${chip}</div>`);
+      } else {
+        draw(`<div class="voicebar on">${micBtn()}${leaveBtn}${chip}</div>`);
+      }
     }
+    el.onclick = (e) => {
+      if (e.target.closest('#vJoin')) return voiceJoin();
+      if (e.target.closest('#vMute')) return voiceToggleMute();
+      if (e.target.closest('#vLeave')) return voiceLeave();
+      if (e.target.closest('#vBack')) { const n2 = myName(); if (n2) joinRoom(voice.code, n2); return; }
+      if (e.target.closest('#vList')) { ui.voiceList = !ui.voiceList; return renderVoiceList(); }
+    };
+    renderVoiceList();
+  }
+  // who's on the call: opens above the bar
+  function renderVoiceList() {
+    let pop = $('#voicePop');
+    if (!ui.voiceList || !S?.me || !(S.voice || []).length) { pop?.remove(); if (!(S?.voice || []).length) ui.voiceList = false; return; }
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.id = 'voicePop';
+      document.body.appendChild(pop);
+      pop.onclick = () => { ui.voiceList = false; pop.remove(); };
+    }
+    const rows = (S.voice || []).map((v) => {
+      const m = S.members.find((x) => x.userId === v.userId);
+      const peer = voice.peers.get(v.socketId);
+      const me = v.socketId === voice.self;
+      const speaking = me ? voice.levels.get(v.socketId)?.speaking : peer?.speaking;
+      const failedP = voice.on && peer?.failed;
+      const connecting = voice.on && !me && !failedP && peer?.pc.connectionState !== 'connected';
+      const state = v.muted ? 'muted' : failedP ? "can't connect" : connecting ? 'connecting…' : speaking ? 'talking' : '';
+      return `<div class="vrow ${speaking ? 'speaking' : ''}">${m?.team ? teamBadge(m.team) : '<span class="badge">–</span>'}<span class="grow">${esc(m?.name || '?')}${me ? ' (you)' : ''}</span><span class="small muted">${state}</span>${v.muted ? icon('micOff', 15) : ''}</div>`;
+    }).join('');
+    const html = `<div class="small muted" style="margin-bottom:6px">On the call</div>${rows}`;
+    if (pop._html !== html) { pop.innerHTML = html; pop._html = html; }
   }
 
   // ---------- reactions, banter, floating comments ----------

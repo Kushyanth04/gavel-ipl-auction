@@ -89,7 +89,17 @@ function buildQueue(players, settings, rnd = Math.random) {
   const knownUncapped = pool.filter(isKnownUncapped).sort(byRating);
   const otherUncapped = pool.filter((p) => !p.capped && !isKnownUncapped(p)).sort(byRating);
 
-  const marquee = capped.splice(0, Math.min(MARQUEE, Math.floor(capped.length / 6)));
+  // Marquee: with "mix" on, a random 8 of the top 20 capped players, so the opener changes every game
+  const nMarq = Math.min(MARQUEE, Math.floor(capped.length / 6));
+  let marquee;
+  if (mix && nMarq) {
+    const top = capped.slice(0, Math.min(capped.length, Math.max(nMarq, 20)));
+    for (let i = top.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [top[i], top[j]] = [top[j], top[i]]; }
+    marquee = top.slice(0, nMarq);
+    for (const p of marquee) capped.splice(capped.indexOf(p), 1);
+  } else {
+    marquee = capped.splice(0, nMarq);
+  }
   const opening = marquee.length ? [{ base: 'Marquee', cat: 'M', players: marquee }] : [];
 
   const roleSets = (list, size, prefix) => CATS.flatMap((c) => balancedSets(list.filter(c.test), size, mix, rnd)

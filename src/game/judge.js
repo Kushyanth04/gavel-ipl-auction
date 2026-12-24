@@ -86,6 +86,7 @@ SCORING SCALE (stick to it):
 Don't bunch teams together. If one team is clearly better, its score should be clearly higher. Teams that are genuinely close can be within a point or two. Judge only what's written here, not who the owner is.
 
 TEAMS:
+Each team's players are listed under it. When you write about a team, only name players from that team's own list. Never give a team credit or blame for a player who is in another team's list. If you mention someone a team released or traded away, say so ("traded away X").
 
 ${entries.map(teamBlock).join('\n\n')}
 
@@ -148,6 +149,36 @@ function findJson(cleaned) {
   return null;
 }
 
+// Players the judge names under a team they aren't in (free AI models sometimes mix squads up).
+// keyPlayer / bestBuy / worstBuy must be the team's own; elsewhere a mention is fine when it's about
+// a trade or release ("traded away Buttler").
+function misplacedNames(t, entries) {
+  const named = (e) => (e.squad || []).filter((p) => p && typeof p.name === 'string' && p.name);
+  const own = new Set(named(entries.find((e) => e.team.code === t.team) || {}).map((p) => p.id));
+  const others = [];
+  for (const e of entries) for (const p of named(e)) if (!own.has(p.id)) others.push({ p, team: e.team.code });
+  const surnameCount = new Map();
+  for (const e of entries) for (const p of named(e)) {
+    const sur = p.name.split(' ').slice(-1)[0].toLowerCase();
+    surnameCount.set(sur, (surnameCount.get(sur) || 0) + 1);
+  }
+  const mentions = (text, p) => {
+    const low = ` ${String(text || '').toLowerCase()} `;
+    if (low.includes(p.name.toLowerCase())) return true;
+    const sur = p.name.split(' ').slice(-1)[0].toLowerCase();
+    return sur.length >= 4 && surnameCount.get(sur) === 1 && new RegExp(`[^a-z]${sur.replace(/[^a-z]/g, '')}[^a-z]`).test(low);
+  };
+  const tradeWords = /\b(trad|releas|lost|losing|lose|without|sold|swap|gave|gone|left|departure|instead of)/i;
+  const strict = [t.keyPlayer, t.bestBuy, t.worstBuy];
+  const loose = [...t.strengths, ...t.weaknesses, t.bench, t.verdict];
+  const flags = [];
+  for (const { p, team } of others) {
+    const bad = strict.some((x) => mentions(x, p)) || loose.some((x) => mentions(x, p) && !tradeWords.test(x));
+    if (bad && !flags.some((f) => f.name === p.name)) flags.push({ name: p.name, team });
+  }
+  return flags.slice(0, 4);
+}
+
 function normalise(result, entries) {
   const codes = entries.map((e) => e.team.code);
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || 0)));
@@ -172,7 +203,8 @@ function normalise(result, entries) {
       bench: String(t.bench || ''),
       change: String(t.change || ''),
       verdict: String(t.verdict || ''),
-    }));
+    }))
+    .map((t) => ({ ...t, flags: misplacedNames(t, entries) }));
   for (const c of codes) if (!teams.find((t) => t.team === c)) teams.push({ ...heuristicTeam(entries.find((e) => e.team.code === c)), note: 'scored offline' });
   teams.sort((a, b) => b.score - a.score);
   const ranking = teams.map((t) => t.team);

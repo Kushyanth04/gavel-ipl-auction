@@ -25,7 +25,7 @@ const between = (rnd, a, b) => a + rnd() * (b - a);
 // progress: share of this auction's players already seen (0 at the start, 1 = no pacing, e.g. the
 // accelerated round or mini auction). lotsLeft: players still to come. isMarquee/marqueeBuys: the
 // opening set of big names and how many of those this bot already owns.
-function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random, progress = 1, lotsLeft = Infinity, isMarquee = false, marqueeBuys = 0, marqueeCap = null }) {
+function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantSize, rnd = Math.random, progress = 1, lotsLeft = Infinity, isMarquee = false, marqueeBuys = 0, marqueeCap = null, endgame = false }) {
   if (stats.count >= Math.min(wantSize, settings.maxSquad)) return 0;
   if (player.overseas && stats.overseas >= settings.maxOverseas) return 0;
   const r = player.rating;
@@ -46,10 +46,17 @@ function botMaxPrice({ personality, player, squadPlayers, stats, settings, wantS
     if (r < 74 && progress < 0.6) chance *= 0.45; // early on, save squad slots for better players
     if (progress < 1 && progress > 0.3 && stats.purseLeft > settings.purse * (1 - progress) * 1.2) chance += 0.2; // money to spend
     if (have === 0) chance += 0.25;
+    if (endgame && stats.purseLeft > 1500) chance += 0.25;
     else if (have >= target) chance *= 0.5;
     if (rnd() > Math.min(0.95, chance)) return 0;
   }
   let v = fairPrice(r);
+  // mini auction is the last chance to use the purse: the more is left per open slot, the more it pays
+  if (endgame) {
+    const open = Math.max(1, Math.min(wantSize, settings.maxSquad) - stats.count);
+    const perSlot = stats.purseLeft / open;
+    if (perSlot > 300) v *= Math.min(2.5, 1 + (perSlot - 300) / 900);
+  }
   // sitting on more purse than the auction's pace needs (later sets): spend up
   if (progress < 1) {
     const rich = stats.purseLeft / Math.max(1, settings.purse * (1 - progress));
@@ -126,4 +133,50 @@ function botAcceptsTrade({ givePlayers, getPlayers, cashToBot, squad = null, set
   return nowXi >= before - 1 && gain >= loss * 1.15 + 25;
 }
 
-module.exports = { MAX_BOTS, BOT_NAMES, PERSONALITIES, PERSONALITY_KEYS, botMaxPrice, botMarqueeCap, botWantSize, botAcceptsTrade, roleKey };
+// What a bot does when the trade window opens.
+// - Bottom half of the table (or a weak XI): release up to two players it overpaid for who don't make
+//   its XI, to free purse for the mini auction.
+// - Sometimes (when its XI has a hole: no keeper, too few batters or bowlers, no spinner) it offers
+//   cash for a bench player of a human team who fills the hole.
+// squad: [{...player, price}]; humans: [{ team, bench: [{...player, price}] }]
+function botTradePlan({ squad, settings, rank, teams, purseLeft, humans, rnd = Math.random }) {
+  const { autoLineup } = require('./lineup');
+  const lu = autoLineup(squad, settings);
+  const inXi = new Set([...lu.xi, ...lu.impact.slice(0, 1)]);
+  const xi = squad.filter((p) => lu.xi.includes(p.id));
+  const bottomHalf = rank > Math.ceil(teams / 2);
+  const holes = {
+    keeper: !xi.some((p) => p.role === 'WK'),
+    batting: xi.filter((p) => p.bat >= 60).length < 6,
+    bowling: xi.filter((p) => p.bowl >= 60).length < 5,
+    spin: !xi.some((p) => p.bowl >= 60 && p.bowlType === 'S'),
+  };
+  const weak = Object.values(holes).filter(Boolean).length >= 1;
+  const release = [];
+  if (bottomHalf || weak) {
+    const spare = squad.filter((p) => !inXi.has(p.id) && p.price >= 100 && p.price > fairPrice(p.rating) * 1.3)
+      .sort((a, b) => (b.price - fairPrice(b.rating)) - (a.price - fairPrice(a.rating)));
+    const room = Math.max(0, squad.length - (settings.minSquad - 3));
+    release.push(...spare.slice(0, Math.min(2, room)).map((p) => p.id));
+  }
+  let offer = null;
+  const need = holes.keeper ? (p) => p.role === 'WK' : holes.spin ? (p) => p.bowl >= 65 && p.bowlType === 'S'
+    : holes.bowling ? (p) => p.bowl >= 68 : holes.batting ? (p) => p.bat >= 68 && p.role !== 'BOWL' : null;
+  if (need && rnd() < 0.7) {
+    const freed = release.reduce((a, id) => a + (squad.find((p) => p.id === id)?.price || 0), 0);
+    const budget = purseLeft + freed;
+    const cands = humans.flatMap((h) => h.bench.filter(need).map((p) => ({ p, team: h.team })))
+      .filter(({ p }) => !p.overseas || squad.filter((x) => x.overseas).length < settings.maxOverseas)
+      .sort((a, b) => b.p.rating - a.p.rating);
+    const pick = cands[0];
+    if (pick) {
+      // their salary comes with them; on top the bot pays a sweetener of about a third of his value
+      const sweetener = Math.max(25, Math.round((fairPrice(pick.p.rating) * 0.35) / 25) * 25);
+      if (budget >= pick.p.price + sweetener) offer = { to: pick.team, get: [pick.p.id], give: [], cash: sweetener };
+    }
+  }
+  return { release, offer, holes };
+}
+
+module.exports = {
+  botTradePlan, MAX_BOTS, BOT_NAMES, PERSONALITIES, PERSONALITY_KEYS, botMaxPrice, botMarqueeCap, botWantSize, botAcceptsTrade, roleKey };

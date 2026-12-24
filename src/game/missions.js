@@ -61,6 +61,78 @@ const MISSIONS = [
     id: 'ospace3', text: 'Buy 3 overseas fast bowlers.',
     check: ({ buys }) => count(buys.filter((b) => b.p.overseas && b.p.role === 'BOWL' && b.p.bowlType === 'P').length, 3),
   },
+  {
+    id: 'keeper2', text: 'Buy 2 wicketkeepers.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.role === 'WK').length, 2),
+  },
+  {
+    id: 'pace3', text: 'Buy 3 fast bowlers.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.role === 'BOWL' && b.p.bowlType === 'P').length, 3),
+  },
+  {
+    id: 'spin3', text: 'Buy 3 spinners.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.bowl >= 60 && b.p.bowlType === 'S').length, 3),
+  },
+  {
+    id: 'india8', text: 'Buy 8 capped Indian players.',
+    check: ({ buys }) => count(buys.filter((b) => !b.p.overseas && b.p.capped).length, 8),
+  },
+  {
+    id: 'cheap5', text: 'Buy 5 players for ₹1 Cr or less each.',
+    check: ({ buys }) => count(buys.filter((b) => b.price <= 100).length, 5),
+  },
+  {
+    id: 'countries4', text: 'Buy overseas players from 4 different countries.',
+    check: ({ buys }) => count(new Set(buys.filter((b) => b.p.overseas).map((b) => b.p.country)).size, 4),
+  },
+  {
+    id: 'mid2', text: 'Buy 2 players for between ₹8 Cr and ₹12 Cr each.',
+    check: ({ buys }) => count(buys.filter((b) => b.price >= 800 && b.price <= 1200).length, 2),
+  },
+  {
+    id: 'cap12', text: 'Build a squad of 18 without paying more than ₹12 Cr for anyone.',
+    check: ({ buys }) => {
+      const over = buys.some((b) => b.price > 1200);
+      return { done: !over && buys.length >= 18, progress: over ? 'Paid over ₹12 Cr for someone' : `${Math.min(buys.length, 18)} of 18 bought` };
+    },
+  },
+  {
+    id: 'war4', text: 'Win a player that 4 or more teams bid on.', minTeams: 5,
+    check: ({ buys }) => count(buys.filter((b) => (b.bidders || []).length >= 4).length, 1),
+  },
+  {
+    id: 'uncapped3cr', text: 'Buy an uncapped player for ₹3 Cr or more.',
+    check: ({ buys }) => count(buys.filter((b) => !b.p.capped && b.price >= 300).length, 1),
+  },
+  {
+    id: 'openers3', text: 'Buy 3 openers.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.batPos === 'top').length, 3),
+  },
+  {
+    id: 'finishers2', text: 'Buy 2 finishers.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.batPos === 'fin' && b.p.bat >= 60).length, 2),
+  },
+  {
+    id: 'clutch2', text: 'Win 2 players with a bid in the last 2 seconds of the clock.',
+    check: ({ buys }) => count(buys.filter((b) => b.clutch).length, 2),
+  },
+  {
+    id: 'osar2', text: 'Buy 2 overseas all-rounders.',
+    check: ({ buys }) => count(buys.filter((b) => b.p.overseas && b.p.role === 'AR').length, 2),
+  },
+  {
+    id: 'twins', text: 'Buy 2 players for exactly the same price (both over ₹1 Cr).',
+    check: ({ buys }) => {
+      const seen = {};
+      let hit = false;
+      for (const b of buys) if (b.price > 100) { if (seen[b.price]) hit = true; seen[b.price] = 1; }
+      return { done: hit, progress: hit ? 'Done' : 'Not yet' };
+    },
+  },
+  {
+    id: 'indianPace2', text: 'Buy 2 Indian fast bowlers for ₹4 Cr or more each.',
+    check: ({ buys }) => count(buys.filter((b) => !b.p.overseas && b.p.role === 'BOWL' && b.p.bowlType === 'P' && b.price >= 400).length, 2),
+  },
 ];
 const BY_ID = Object.fromEntries(MISSIONS.map((m) => [m.id, m]));
 

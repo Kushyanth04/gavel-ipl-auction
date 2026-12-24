@@ -781,3 +781,33 @@ body { padding-bottom: 72px; }
 @media (prefers-reduced-motion: reduce) { #miniBid { transition: none; } }
 .post-bottom { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 body:has(#miniBid.on) #toasts { bottom: 128px; }
+
+/* voice bar: mic with status dot, Leave beside it, on-call chip */
+.ic { display: block; flex: none; }
+.voicebar { overflow: visible; }
+.vbtn { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; flex: none; }
+.vbtn:active { transform: scale(.94); }
+.vmic .vdot { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--panel-2); }
+.vmic.live .vdot { background: var(--go); }
+.vmic.muted { color: var(--muted); }
+.vmic.muted .vdot { background: var(--ball); }
+.vleave { color: #F08A86; }
+.vchip { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; color: var(--text); font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.vchip.speaking { border-color: var(--go); box-shadow: 0 0 0 3px rgba(60,203,127,.25); }
+.vchip.failed { border-color: var(--ball); }
+.vcount { padding: 0 4px; }
+#voicePop { position: fixed; left: 8px; bottom: 64px; z-index: 47; width: min(320px, calc(100vw - 16px)); max-height: 50vh; overflow-y: auto; padding: 10px 12px; border-radius: 14px; background: rgba(12,32,25,.98); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+#voicePop .vrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+#voicePop .vrow:first-of-type { border-top: 0; }
+#voicePop .vrow.speaking .grow { color: var(--go); }
+#voicePop .badge { height: 22px; min-width: 38px; font-size: 11px; }
+/* long-press shouldn't select text on controls (names and codes stay copyable) */
+button, .btn, .bid-main, .bidline, .bid-jumps, .ring, .timer, .chip, .badge, .topbar, .tabs, .seg, #reactBar, #voice, #miniBid, .led, .demo, .vchip, .vbtn, .hostbar, .team-tile, [data-team] {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button, .btn { -webkit-tap-highlight-color: transparent; }
+
+.tbtn { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text); cursor: pointer; }
+.tbtn:hover { border-color: var(--line-2); }
+.tbtn:active { transform: scale(.94); }
+.tbtn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.judge-flag { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(255,182,39,.55); color: var(--text); }

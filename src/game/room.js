@@ -260,6 +260,7 @@ class Room {
           isMarquee: c.set === 'Marquee',
           marqueeBuys: (this.buys[t] || []).filter((b) => b.set === 'Marquee' && b.stage === this.stage).length,
           marqueeCap: m.marqueeCap,
+          endgame: this.stage === 'mini',
         });
       }
       const wants = c.botMax[t] >= min && !this.canAfford(t, min, player);
@@ -282,6 +283,36 @@ class Room {
           } else this.pass(m.userId);
         } catch { /* lot moved on */ }
       }, delay));
+    }
+  }
+  // Trade window: each bot looks at its squad for a few seconds, may release overpaid spares and
+  // may send one cash offer for a human team's bench player who fills a hole in its XI, then is ready
+  botsTradeWindow() {
+    const ranking = this.result?.ranking || [];
+    const humans = this.humanTeams.map((t) => {
+      const lu = this.lineups[t];
+      const playing = new Set([...(lu?.xi || []), ...((lu?.impact || []).slice(0, 1))]);
+      return { team: t, bench: lu?.xi?.length ? this.squadPlayers(t).filter((p) => !playing.has(p.id)) : [] };
+    });
+    let delay = 2500;
+    for (const t of this.claimedTeams) {
+      const m = this.botOf(t);
+      if (!m) continue;
+      delay += 1500 + Math.random() * 2500;
+      setTimeout(() => {
+        if (this.status !== 'trading' || this.botOf(t) !== m) return;
+        try {
+          const plan = bots.botTradePlan({
+            squad: this.squadPlayers(t), settings: this.settings, rank: (ranking.indexOf(t) + 1) || ranking.length,
+            teams: this.claimedTeams.length, purseLeft: this.teamStats(t).purseLeft, humans,
+          });
+          for (const id of plan.release) { try { this.releasePlayer(m.userId, id); } catch { /* gone */ } }
+          if (plan.offer) { try { this.proposeTrade(m.userId, plan.offer); } catch { /* not legal any more */ } }
+        } catch (e) { console.error('bot trade plan failed', e.message); }
+        this.tradeReady[t] = true;
+        this.checkMiniCountdown();
+        this.touch();
+      }, delay);
     }
   }
   // A trade offer to a bot gets an answer after a short think
@@ -1049,7 +1080,7 @@ class Room {
       this.status = 'trading';
       this.offers = [];
       this.tradeReady = {};
-      for (const t of this.claimedTeams) if (this.botOf(t)) this.tradeReady[t] = true; // bots don't release or trade first
+      this.botsTradeWindow();
       this.addChat(null, `Trade window is open (${yes} yes, ${no} no). Release players, make trades, then the mini auction starts.`);
       this.fx(this, { type: 'player' });
     } else {

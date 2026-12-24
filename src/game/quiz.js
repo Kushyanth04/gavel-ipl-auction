@@ -32,7 +32,38 @@ const QUESTIONS = [
   { id: 'balance', text: 'Best balanced XI?', answer: best('balance') },
   { id: 'venues', text: 'Which XI travels best across venues?', answer: best('conditions') },
   { id: 'captain', text: 'Best captain pick?', answer: best('captaincy') },
+  {
+    id: 'third', text: 'Who finishes third?', minTeams: 4,
+    answer: (teams) => nth(teams, 2),
+  },
+  {
+    id: 'secondLast', text: 'Who finishes second-last?', minTeams: 4,
+    answer: (teams) => nth(teams, teams.length - 2),
+  },
+  { id: 'bestImpact', text: 'Best Impact Player plan?', answer: best('impact') },
+  { id: 'worstBalance', text: 'Least balanced XI?', answer: worst('balance') },
+  { id: 'worstVenues', text: 'Which XI struggles most across venues?', answer: worst('conditions') },
+  { id: 'worstCaptain', text: 'Worst captain pick?', answer: worst('captaincy') },
+  { id: 'lopsided', text: 'Most lopsided team (biggest gap between batting and bowling)?', answer: pickBy((t) => Math.abs(t.batting - t.bowling), Math.max) },
+  { id: 'even', text: 'Most even team (batting and bowling closest)?', answer: pickBy((t) => Math.abs(t.batting - t.bowling), Math.min) },
+  { id: 'combo', text: 'Best batting + bowling combined?', answer: pickBy((t) => t.batting + t.bowling, Math.max) },
+  { id: 'batOverBowl', text: 'Which team\'s batting is furthest ahead of its bowling?', answer: pickBy((t) => t.batting - t.bowling, Math.max) },
+  { id: 'bowlOverBat', text: 'Which team\'s bowling is furthest ahead of its batting?', answer: pickBy((t) => t.bowling - t.batting, Math.max) },
 ];
+// The team(s) at a position in the final table (ties at that score all count)
+function nth(teams, i) {
+  const sorted = [...teams].sort((a, b) => b.score - a.score);
+  const s = sorted[Math.max(0, Math.min(i, sorted.length - 1))]?.score;
+  return teams.filter((t) => t.score === s).map((t) => t.team);
+}
+function pickBy(fn, pick) {
+  return (teams) => {
+    const ok = teams.filter((t) => typeof t.batting === 'number' && typeof t.bowling === 'number');
+    if (!ok.length) return [];
+    const target = pick(...ok.map(fn));
+    return ok.filter((t) => fn(t) === target).map((t) => t.team);
+  };
+}
 const BY_ID = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
 
 // Three random questions that make sense for this many teams

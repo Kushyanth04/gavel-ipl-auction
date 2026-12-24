@@ -92,11 +92,19 @@ const P = new Map(PLAYERS.map((p) => [p.id, p]));
   assert(st.status === 'results', 'results');
   assert(st.members.filter((m) => m.bot).every((m) => m.style && m.style.label), 'bot styles revealed at results');
   console.log('ranking:', st.result.teams.map((t) => `${t.team} ${t.score}`).join(', '));
-  // vote: only the human votes; yes opens the transfer window with bots ready
+  // vote: only the human votes; yes opens the transfer window, bots act then mark ready
   assert((await call('vote', { yes: true })).ok, 'vote');
   await sleep(200);
   assert(st.status === 'trading', 'trading opened by human vote alone');
-  assert(st.members.filter((m) => m.bot).every((m) => st.teams.find((t) => t.code === m.team).tradeReady), 'bots ready');
+  const botsReady = () => st.members.filter((m) => m.bot).every((m) => st.teams.find((t) => t.code === m.team).tradeReady);
+  assert(!botsReady(), 'bots take a moment in the trade window');
+  const t2 = Date.now();
+  while (!botsReady() && Date.now() - t2 < 30000) await sleep(200);
+  assert(botsReady(), 'bots ready');
+  const botOffers = st.offers.filter((o) => o.to === 'CSK');
+  console.log('bot moves:', st.chat.filter((c) => /releas|trade offer/i.test(c.text || '')).map((c) => c.text).join(' | ') || 'none');
+  for (const o of botOffers) assert(o.cash > 0 && o.get.length === 1 && o.give.length === 0, 'bot offers cash for one player');
+  for (const o of botOffers) await call('trade:respond', { id: o.id, accept: false });
   // a lopsided offer to a bot gets accepted, a bad one rejected
   const bot = st.members.find((m) => m.bot);
   const botSquad = st.teams.find((t) => t.code === bot.team).players.sort((a, b) => P.get(a.id).rating - P.get(b.id).rating);
@@ -106,10 +114,11 @@ const P = new Map(PLAYERS.map((p) => [p.id, p]));
   const cheeky = await call('trade:propose', { to: bot.team, give: [], get: [grab.id], cash: 0 });
   assert(cheeky.ok, 'cheeky offer: ' + cheeky.error);
   await sleep(3500);
-  assert(st.offers[0].status === 'rejected', 'bot rejects a free grab: ' + st.offers[0].status);
+  const mineOffer = st.offers.find((o) => o.id === cheeky.id) || st.offers.find((o) => o.from === 'CSK');
+  assert(mineOffer.status === 'rejected', 'bot rejects a free grab: ' + mineOffer.status);
   if (mine.length) {
     const g = await call('trade:propose', { to: bot.team, give: [mine[0].id], get: [botSquad[0].id], cash: 0 });
-    if (g.ok) { await sleep(3500); console.log('generous offer:', st.offers[0].status); }
+    if (g.ok) { await sleep(3500); console.log('generous offer:', st.offers.find((o) => o.from === 'CSK').status); }
     else console.log('generous offer not allowed by squad rules:', g.error);
   }
   console.log('BOTS OK');

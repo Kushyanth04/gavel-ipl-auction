@@ -2,7 +2,7 @@
 //   - the 184 players retained (or traded in) by the 10 franchises at the 17 Nov 2026 deadline
 //   - the official 282-player IPL 2027 auction list released on 3 Dec 2026 (base prices, capped status)
 // Not included: players who retired (MS Dhoni, Ajinkya Rahane, and Marco Jansen who quit the IPL on 30 Nov
-// after PBKS retained him; Mitchell Marsh, who pulled out on 13 Dec after LSG retained him) or opted out of IPL 2027 (Jake Fraser-McGurk, who signed with Multan Sultans in the PSL on 14 Dec; Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
+// after PBKS retained him; Mitchell Marsh, who pulled out on 13 Dec after LSG retained him) or opted out of IPL 2027 (Liam Livingstone, who retired from the IPL on auction day after CSK traded for him; Kusal Mendis, Michael Bracewell, David Wiese and Daryl Mitchell, who withdrew for the PSL; Jake Fraser-McGurk, who signed with Multan Sultans in the PSL on 14 Dec; Travis Head, Mitchell Starc, Jacob Bethell, Josh Tongue,
 // Matt Henry and Lockie Ferguson for the PSL; Harry Brook and Ben Duckett are serving pull-out bans), and anyone released who did not make the final auction list (David Warner, Devon Conway,
 // Jonny Bairstow, Rahmanullah Gurbaz and others).
 //
@@ -17,7 +17,7 @@
 // adding or removing players never changes anyone else's id.
 
 const RAW = [
-  // ---------- CSK: retained / traded for IPL 2027 (19) ----------
+  // ---------- CSK: retained / traded for IPL 2027 (18; Liam Livingstone retired from the IPL on 16 Dec) ----------
   ['Akeal Hosein', 'WI', 'BOWL', 25, 78, 'S', 'tail', true, null, 'CSK'],
   ['Anshul Kamboj', 'IND', 'BOWL', 30, 74, 'P', 'tail', true, null, 'CSK'],
   ['Ayush Mhatre', 'IND', 'BAT', 74, 10, 'S', 'top', false, null, 'CSK'],
@@ -26,7 +26,6 @@ const RAW = [
   ['Jack Edwards', 'AUS', 'AR', 61, 60, 'P', 'fin', false, null, 'CSK'],
   ['Jamie Overton', 'ENG', 'AR', 60, 74, 'P', 'fin', true, null, 'CSK'],
   ['Kartik Sharma', 'IND', 'WK', 66, 0, null, 'mid', false, null, 'CSK'],
-  ['Liam Livingstone', 'ENG', 'AR', 78, 50, 'S', 'mid', true, null, 'CSK'],
   ['Mukesh Choudhary', 'IND', 'BOWL', 10, 66, 'P', 'tail', false, null, 'CSK'],
   ['Noor Ahmad', 'AFG', 'BOWL', 5, 86, 'S', 'tail', true, null, 'CSK'],
   ['Rahul Chahar', 'IND', 'BOWL', 20, 76, 'S', 'tail', true, null, 'CSK'],
@@ -211,7 +210,6 @@ const RAW = [
   ['T Natarajan', 'IND', 'BOWL', 5, 78, 'P', 'tail', true, null, 'SRH'],
   // ---------- IPL 2027 auction list: capped (76) ----------
   ['Bevon Jacobs', 'NZ', 'BAT', 70, 0, null, 'fin', true, 200, null],
-  ['Daryl Mitchell', 'NZ', 'BAT', 80, 30, 'P', 'mid', true, 200, null],
   ['Karun Nair', 'IND', 'BAT', 72, 0, null, 'mid', true, 75, null],
   ['Pathum Nissanka', 'SL', 'BAT', 76, 0, null, 'mid', true, 75, null],
   ['Shimron Hetmyer', 'WI', 'BAT', 78, 0, null, 'fin', true, 200, null],
@@ -225,7 +223,6 @@ const RAW = [
   ['Shamar Springer', 'WI', 'AR', 58, 62, 'P', 'fin', true, 75, null],
   ['Wanindu Hasaranga', 'SL', 'AR', 55, 86, 'S', 'fin', true, 200, null],
   ['Connor Esterhuizen', 'SA', 'WK', 52, 0, 'S', 'mid', true, 75, null],
-  ['Kusal Mendis', 'SL', 'WK', 72, 0, null, 'mid', true, 100, null],
   ['Rahul Tripathi', 'IND', 'WK', 70, 0, null, 'mid', true, 75, null],
   ['Shai Hope', 'WI', 'WK', 76, 0, null, 'top', true, 200, null],
   ['Akash Deep', 'IND', 'BOWL', 20, 74, 'P', 'tail', true, 100, null],
@@ -243,7 +240,6 @@ const RAW = [
   ['Dan Lawrence', 'ENG', 'AR', 62, 60, 'S', 'fin', true, 200, null],
   ['James Coles', 'ENG', 'AR', 58, 58, 'S', 'mid', true, 75, null],
   ['Keemo Paul', 'WI', 'AR', 58, 68, 'P', 'fin', true, 150, null],
-  ['Michael Bracewell', 'NZ', 'AR', 66, 72, 'S', 'fin', true, 200, null],
   ['Nikhil Chaudhary', 'AUS', 'AR', 54, 54, 'S', 'fin', true, 100, null],
   ['Tom Curran', 'ENG', 'AR', 52, 70, 'P', 'tail', true, 200, null],
   ['Wiaan Mulder', 'SA', 'AR', 66, 66, 'P', 'mid', true, 200, null],
@@ -257,7 +253,6 @@ const RAW = [
   ['Spencer Johnson', 'AUS', 'BOWL', 10, 74, 'P', 'tail', true, 200, null],
   ['Umran Malik', 'IND', 'BOWL', 5, 68, 'P', 'tail', true, 75, null],
   ['Daniel Sams', 'AUS', 'AR', 61, 62, 'P', 'fin', true, 150, null],
-  ['David Wiese', 'SA', 'AR', 64, 64, 'P', 'fin', true, 150, null],
   ['Matthew Forde', 'WI', 'AR', 52, 70, 'P', 'fin', true, 125, null],
   ['Mohammad Nabi', 'AFG', 'AR', 66, 70, 'S', 'fin', true, 100, null],
   ['Nqobani Mokoena', 'SA', 'AR', 50, 64, 'P', 'fin', true, 75, null],
