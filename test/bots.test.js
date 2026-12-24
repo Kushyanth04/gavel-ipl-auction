@@ -43,7 +43,7 @@ const P = new Map(PLAYERS.map((p) => [p.id, p]));
   while (Date.now() - t0 < 420000 && st.held !== 'exhausted' && st.held !== 'allDone') {
     const c = st.current;
     // the human chases every 3rd player hard, to check bots drop out at their limit
-    if (c && c.phase === 'bidding' && c.bid && c.bid.team !== 'CSK' && c.id !== last && P.get(c.id).rating >= 80) {
+    if (c && c.phase === 'bidding' && c.bid && c.bid.team !== 'CSK' && c.id !== last && (P.get(c.id)?.rating || 0) >= 80) {
       last = c.id;
       const me = st.teams.find((t) => t.code === 'CSK');
       if (humanWars < 4 && me.count < 16 && me.purseLeft > 3000) {

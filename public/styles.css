@@ -811,3 +811,54 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .tbtn:active { transform: scale(.94); }
 .tbtn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .judge-flag { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(255,182,39,.55); color: var(--text); }
+
+/* player description line + mystery player */
+.player-desc { color: var(--muted); font-size: 14px; margin: 2px 0 6px; }
+.chip.mystery { border-style: dashed; }
+.set-chip.mystery { border-style: dashed; cursor: default; }
+.prow.mystery .nm { font-style: italic; }
+
+/* ======================================================================
+   New look (html.look-new, opt-in until approved)
+   Three radii: 12px for surfaces, 8px for anything inside one, pills only
+   for buttons and chips. Cards sit flat on the field (no drop shadows);
+   only floating layers (toasts, pop-ups, the voice bar) cast one. Inside a
+   card nothing gets its own box except the scoreboard: rows are separated by
+   hairlines instead. Glow is kept for the LED scoreboard and the live dot.
+   ====================================================================== */
+.look-new { --r-lg: 12px; --r-md: 8px; --r-sm: 8px; }
+.look-new .gi { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; }
+.look-new .chip .gi, .look-new .set-ico .gi { width: 1.05em; height: 1.05em; }
+.look-new .card { box-shadow: none; border-radius: 12px; }
+/* nothing inside a card is a card */
+.look-new .card .card, .look-new .card .rules-card, .look-new .card .offer, .look-new .card .set,
+.look-new .card .xi-slot, .look-new .card .pcard {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none; border-top: 1px solid var(--line);
+}
+.look-new .set { margin-top: 0; }
+.look-new .set > summary { padding: 12px 4px; }
+.look-new .set-grid { padding: 0 0 12px; }
+.look-new .set-chip { border-radius: 8px; background: rgba(238,240,230,.04); }
+.look-new .xi-slot { margin-bottom: 0; padding: 10px 4px; }
+.look-new .rules-card { padding: 10px 0; margin-bottom: 8px; border-top: 0; border-bottom: 1px solid var(--line); }
+/* the mission is a line in the card, not a box inside it */
+.look-new .mission-strip { margin: 10px 24px 0; padding: 8px 0; border: 0; border-radius: 0; background: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--os); display: flex; align-items: center; gap: 8px; }
+.look-new .mission-strip.open { background: none; color: var(--text); }
+.look-new .mission-strip.done { color: #7EE2AA; }
+/* the scoreboard stays the one inset box */
+.look-new .bidline { border-radius: 12px; }
+.look-new .result-banner { border-radius: 12px; }
+.look-new .bid-main { border-radius: 999px; }
+/* glow only on the LED and the live dot */
+.look-new .team-row { border-radius: 8px; transition: border-color .2s; }
+.look-new .team-row.lead { box-shadow: inset 0 0 0 1px var(--amber); }
+.look-new .offer.incoming { box-shadow: none; }
+.look-new .drop-line { box-shadow: none; }
+.look-new .vchip.speaking, .look-new .vavatar.speaking { box-shadow: none; }
+.look-new .team-tile.sel { box-shadow: 0 0 0 2px var(--text); }
+.look-new .hostbar { background: none; }
+.look-new .tabs { border-radius: 999px; }
+.look-new input, .look-new select { border-radius: 8px; }
+.look-new .player-hero { padding: 20px 24px 6px; }
+.look-new .player-name .gi { width: .8em; height: .8em; vertical-align: -0.06em; color: var(--os); }
+.look-new .chip.mystery { border: 1px dashed var(--line-2); background: none; }

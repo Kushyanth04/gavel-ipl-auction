@@ -19,13 +19,26 @@
   const pts = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   const FLAGS = { IND: '🇮🇳', AUS: '🇦🇺', ENG: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', SA: '🇿🇦', NZ: '🇳🇿', WI: '🌴', AFG: '🇦🇫', SL: '🇱🇰', BAN: '🇧🇩', IRE: '🇮🇪', ZIM: '🇿🇼' };
   const roleLabel = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? 'Spinner' : 'Pacer') : { BAT: 'Batter', WK: 'Keeper', AR: 'All-rounder' }[p.role]);
-  const roleIcon = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? '🌀' : '🔥') : { BAT: '🏏', WK: '🧤', AR: '⚡' }[p.role]);
+  // New look (icon set + flatter cards): ?look=new turns it on for this phone, ?look=old turns it off
+  const LOOK = (() => {
+    try {
+      const q = new URLSearchParams(location.search).get('look');
+      if (q === 'new' || q === 'old') localStorage.setItem('ipl_look', q);
+      return localStorage.getItem('ipl_look') || 'old';
+    } catch { return 'old'; }
+  })();
+  const NEW_LOOK = LOOK === 'new' && !!window.GavelIcons;
+  if (NEW_LOOK) document.documentElement.classList.add('look-new');
+  const roleIcon = (p) => (NEW_LOOK
+    ? GavelIcons.svg(p.role === 'BOWL' ? (p.bowlType === 'S' ? 'spin' : 'pace') : { BAT: 'bat', WK: 'gloves', AR: 'allround' }[p.role] || 'bat')
+    : p.role === 'BOWL' ? (p.bowlType === 'S' ? '🌀' : '🔥') : { BAT: '🏏', WK: '🧤', AR: '⚡' }[p.role]);
   const catOf = (p) => (p.role === 'BOWL' ? (p.bowlType === 'S' ? 'SPIN' : 'PACE') : p.role);
 
   // Patch DOM in place so buttons under a finger aren't replaced mid-click.
   function morph(el, html) {
     const tpl = document.createElement(el.tagName === 'TBODY' ? 'tbody' : 'div');
     tpl.innerHTML = html;
+    if (NEW_LOOK) GavelIcons.iconize(tpl);
     patch(el, tpl);
   }
   function patch(a, b) {
@@ -52,6 +65,22 @@
     for (let i = an.length - 1; i >= bn.length; i--) a.removeChild(an[i]);
   }
 
+  if (NEW_LOOK) {
+    const swap = () => GavelIcons.iconize(document.body);
+    // only look at what changed, so ticking timers stay cheap
+    new MutationObserver((list) => {
+      const roots = new Set();
+      for (const m of list) {
+        if (m.type === 'characterData') { if (m.target.parentNode) roots.add(m.target.parentNode); continue; }
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 3 && n.parentNode) roots.add(n.parentNode);
+          else if (n.nodeType === 1 && n.isConnected) roots.add(n);
+        }
+      }
+      for (const r of roots) if (r.isConnected) GavelIcons.iconize(r);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    document.addEventListener('DOMContentLoaded', swap);
+  }
   // ---------- globals ----------
   let META = null;
   // Line icons in the game's own style (one stroke weight, rounded ends). The reaction bar keeps emojis.
@@ -195,6 +224,9 @@
     clockOffset = st.serverNow - Date.now();
     prevS = S;
     S = st;
+    for (const [mid, m] of Object.entries(st.mysteryCards || {})) {
+      P.set(Number(mid), { id: Number(mid), name: 'Mystery player', mystery: true, country: '', countryName: '', flag: '', rating: 0, bat: 0, bowl: 0, batPos: '', iplTeam: null, ...m });
+    }
     onStateChange();
     render();
     if (S.status !== 'auction') ui.misShown = false;
@@ -1039,7 +1071,8 @@
       box.innerHTML = `${rules}<div class="settings-grid small">
         <div>No-bid timer: <b>${s.openTimer}s</b></div><div>After a bid: <b>${s.bidTimer}s +${s.warBonus}s per extra rival</b></div>
         <div>Break between players: <b>${s.gap}s</b></div><div>Pool: <b>${s.poolSize === 'full' ? 'Full IPL 2027 list' : s.poolSize === 'quick' ? 'Top 120' : 'Top 250'}</b></div>
-        <div>Uncapped sets: <b>${s.uncappedSets === false ? 'left out' : 'at the end'}</b></div></div>`;
+        <div>Uncapped sets: <b>${s.uncappedSets === false ? 'left out' : 'at the end'}</b></div>
+        <div>Mystery players: <b>${s.mystery === false ? 'off' : 'one per set'}</b></div></div>`;
       return;
     }
     const num = (k, label, step = 1) => `<label>${label}<input type="number" data-k="${k}" step="${step}" min="${META.limits[k][0]}" max="${META.limits[k][1]}" value="${s[k]}" /></label>`;
@@ -1049,6 +1082,7 @@
       ${num('warBonus', 'Extra secs per rival bidder')}${num('gap', 'Break between players (s)')}
       <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="shuffleSets" ${s.shuffleSets !== false ? 'checked' : ''} style="width:auto" /> Mix it up: shuffle the set order and the players in each set (off = classic fixed order)</label>
       <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="uncappedSets" ${s.uncappedSets !== false ? 'checked' : ''} style="width:auto" /> Include uncapped sets (they come after every capped set)</label>
+      <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" data-k="mystery" ${s.mystery !== false ? 'checked' : ''} style="width:auto" /> Mystery players: one per set (not the marquee) hides its name and country until the hammer. Everyone sees the role, a one-line description, capped or not, overseas or not, and the base price</label>
       </div><p class="small muted" style="margin:10px 0 0">If nobody bids, a player goes unsold after the no-bid timer. Each bid resets the clock; with 2+ teams fighting, it gets longer.</p>`;
     box.onchange = (e) => {
       const el = e.target.closest('[data-k]');
@@ -1179,7 +1213,11 @@
   function setChip(id) {
     const p = P.get(id);
     const wished = S.myWishlist.includes(id);
-    return `<button class="set-chip ${wished ? 'wished' : ''}" data-wish="${id}" ${S.me.team ? '' : 'disabled'} title="${wished ? 'Starred' : 'Star this player'}">
+    if (p.mystery) {
+      return `<div class="set-chip mystery" title="${esc(p.desc || '')}"><span class="set-ico">❓</span><span class="set-txt"><span class="nm">Mystery player</span>
+      <span class="sub">${fmt(p.basePrice)} ${roleLabel(p).toLowerCase()}${p.overseas ? ' <span class="os-mark">OS</span>' : ''}</span></span><span class="set-star"></span></div>`;
+    }
+    return `<button class="set-chip ${wished ? 'wished' : ''}" data-wish="${id}" ${S.me.team ? '' : 'disabled'} title="${esc(p.desc || (wished ? 'Starred' : 'Star this player'))}">
       <span class="set-ico">${roleIcon(p)}</span><span class="set-txt"><span class="nm">${esc(p.name)}</span>
       <span class="sub">${fmt(p.basePrice)} ${roleLabel(p).toLowerCase()}${p.overseas ? ' <span class="os-mark">OS</span>' : ''}</span></span>
       <span class="set-star">${wished ? '★' : ''}</span></button>`;
@@ -1199,9 +1237,9 @@
     const p = P.get(id);
     const wished = S.myWishlist.includes(id);
     const n = S.wishCounts?.[id];
-    return `<div class="prow">
-      <button class="star ${wished ? 'on' : ''}" data-wish="${id}" title="Wishlist for accelerated round" ${S.me.team ? '' : 'disabled'}>${wished ? '★' : '☆'}</button>
-      <div style="min-width:0"><div class="nm">${roleIcon(p)} ${esc(p.name)}</div><div class="sub">${FLAGS[p.country] || ''} ${roleLabel(p)}${p.capped ? '' : ', uncapped'}${extra}</div></div>
+    return `<div class="prow${p.mystery ? ' mystery' : ''}">
+      ${p.mystery ? '<span class="star" title="Mystery players can\'t be starred">❓</span>' : `<button class="star ${wished ? 'on' : ''}" data-wish="${id}" title="Wishlist for accelerated round" ${S.me.team ? '' : 'disabled'}>${wished ? '★' : '☆'}</button>`}
+      <div style="min-width:0"><div class="nm">${p.mystery ? 'Mystery player' : `${roleIcon(p)} ${esc(p.name)}`}</div><div class="sub">${p.desc ? esc(p.desc) : `${FLAGS[p.country] || ''} ${roleLabel(p)}`}${p.capped ? '' : ', uncapped'}${extra}</div></div>
       ${p.overseas ? '<span class="chip os">OS</span>' : '<span></span>'}
       <span class="small muted" style="text-align:right">${fmt(p.basePrice)}${n ? `<br><span style="color:var(--gold)">★${n}</span>` : ''}</span></div>`;
   }
@@ -1458,8 +1496,9 @@
     html += `<div class="stage-head"><span class="chip">${esc(c.set)}</span>${S.paused ? '<span class="chip gold">PAUSED</span>' : ''}<div class="spacer"></div>
       ${me ? `<span>You: <b style="color:var(--text)">${fmt(me.purseLeft)}</b> · ${me.count}/${S.settings.maxSquad} · OS ${me.overseas}/${S.settings.maxOverseas}${S.stage === 'mini' && S.rtmCards?.[me.code] ? ` · RTM ${S.rtmCards[me.code]}` : ''}</span>` : '<span>Spectating</span>'}</div>
       <div class="player-hero" data-key="p${c.id}"><div>
-        <div class="player-name">${esc(p.name)}</div>
-        <div class="player-meta"><span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span><span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
+        <div class="player-name">${p.mystery ? '❓ Mystery player' : esc(p.name)}</div>
+        ${p.desc ? `<div class="player-desc">${esc(p.desc)}</div>` : ''}
+        <div class="player-meta">${p.mystery ? '<span class="chip mystery">Name and country revealed at the hammer</span>' : `<span class="chip">${FLAGS[p.country] || ''} ${esc(p.countryName)}</span>`}${c.mystery && !p.mystery ? '<span class="chip gold">Mystery player revealed</span>' : ''}<span class="chip">${roleIcon(p)} ${roleLabel(p)}</span>
           ${p.overseas ? '<span class="chip os">Overseas</span>' : ''}${p.capped ? '' : '<span class="chip">Uncapped</span>'}${p.iplTeam ? `<span class="chip">IPL 2027: ${p.iplTeam}</span>` : ''}${S.rtmFrom?.[p.id] ? `<span class="chip rtm">RTM: ${S.rtmFrom[p.id]}</span>` : ''}<span class="chip gold">Base ${fmt(p.basePrice)}</span>${S.wishCounts?.[p.id] ? `<span class="chip">★ ${S.wishCounts[p.id]}</span>` : ''}${S.myWishlist?.includes(p.id) ? '<span class="chip mystar">★ Your star is up</span>' : ''}</div>
       </div>
       <div class="timer" id="timer"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="58" stroke="rgba(238,240,230,.10)" stroke-width="9" fill="none"/>

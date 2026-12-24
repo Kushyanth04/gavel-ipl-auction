@@ -140,4 +140,23 @@ function buildQueue(players, settings, rnd = Math.random) {
   return queue;
 }
 
-module.exports = { buildQueue, isKnownUncapped };
+// One hidden "mystery player" per set (never the marquee). Each gets a negative mask id that
+// stands in for the real one in everything the clients see until the hammer.
+function markMystery(queue, rnd = Math.random) {
+  const bySet = new Map();
+  for (const q of queue) {
+    if (q.set === 'Marquee') continue;
+    if (!bySet.has(q.set)) bySet.set(q.set, []);
+    bySet.get(q.set).push(q);
+  }
+  let k = 0;
+  for (const list of bySet.values()) {
+    if (list.length < 3) continue;
+    const q = list[Math.floor(rnd() * list.length)];
+    q.mystery = true;
+    q.mask = -(++k);
+  }
+  return queue;
+}
+
+module.exports = { buildQueue, markMystery, isKnownUncapped };

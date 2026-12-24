@@ -540,6 +540,9 @@ const PLAYERS = RAW.map(([name, country, role, bat, bowl, bowlType, batPos, capp
   };
 });
 
+const { describe } = require('./styles');
+for (const p of PLAYERS) p.desc = describe(p);
+
 const seen = new Map();
 for (const p of PLAYERS) {
   if (seen.has(p.id)) throw new Error(`Player id clash: ${p.name} and ${seen.get(p.id)}. Rename one slightly.`);
