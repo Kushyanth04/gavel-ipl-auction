@@ -3,7 +3,7 @@ const quiz = require('./quiz');
 const { computeAwards, fairPrice } = require('./awards');
 const missions = require('./missions');
 const bots = require('./bots');
-const { buildQueue, markMystery } = require('./sets');
+const { buildQueue } = require('./sets');
 const { validateLineup, autoLineup } = require('./lineup');
 const store = require('../db');
 const BOT_PACE = Number(process.env.BOT_PACE || 1); // <1 makes bots act faster (tests)
@@ -19,14 +19,6 @@ const MAX_LOG = 400;
 const XI_RESERVE_PRICE = 30; // lakhs reserved per empty XI slot so nobody ends up unable to field 11
 
 class GameError extends Error {}
-
-// A rough rating for a mystery player from what everyone can see (base price, capped), so bots
-// don't know more than the humans do
-function guessRating(p) {
-  const b = p.basePrice || 30;
-  if (p.capped) return b >= 200 ? 82 : b >= 150 ? 78 : b >= 125 ? 76 : b >= 100 ? 74 : b >= 75 ? 70 : 66;
-  return b >= 75 ? 74 : b >= 50 ? 68 : b >= 40 ? 64 : 60;
-}
 
 class Room {
   constructor({ code, hostId, catalog, emit }) {
@@ -242,8 +234,7 @@ class Room {
     const c = this.current;
     if (this.status !== 'auction' || this.paused || !c || c.phase !== 'bidding') return;
     this.clearBotTimers();
-    const real = this.catalog.get(c.id);
-    const player = c.mystery ? { ...real, rating: guessRating(real) } : real;
+    const player = this.catalog.get(c.id);
     const min = this.minNextBid();
     c.botMax = c.botMax || {};
     for (const m of this.members.values()) {
@@ -489,8 +480,6 @@ class Room {
         this.settings.shuffleSets = !!v;
       } else if (k === 'uncappedSets') {
         this.settings.uncappedSets = !!v;
-      } else if (k === 'mystery') {
-        this.settings.mystery = !!v;
       } else if (SETTING_LIMITS[k]) {
         const n = Math.round(Number(v));
         if (Number.isFinite(n)) {
@@ -627,7 +616,6 @@ class Room {
     this.current = {
       id: item.id,
       set: item.set,
-      ...(item.mystery ? { mystery: true, mask: item.mask } : {}),
       token,
       phase: 'bidding',
       bid: null,
@@ -638,7 +626,7 @@ class Room {
       duration: this.settings.openTimer * 1000,
     };
     this.armTimer();
-    this.fx(this, { type: 'player', id: item.mystery ? item.mask : item.id });
+    this.fx(this, { type: 'player', id: item.id });
     this.checkEarlyEnd();
     this.touch();
     this.botsThink();
@@ -1799,7 +1787,7 @@ class Room {
     if (c) {
       const min = c.phase === 'bidding' ? this.minNextBid() : null;
       current = {
-        id: c.mystery && c.phase === 'bidding' ? c.mask : c.id, mystery: !!c.mystery, set: c.set, phase: c.phase, bid: c.bid, history: c.history, bidders: c.bidders, passes: c.passes, rtm: c.rtm || null,
+        id: c.id, set: c.set, phase: c.phase, bid: c.bid, history: c.history, bidders: c.bidders, passes: c.passes, rtm: c.rtm || null,
         endsAt: c.endsAt, duration: c.duration, remaining: c.remaining ?? null, resultUntil: c.resultUntil || null,
         minBid: min, reason: c.reason || null,
         myBlock: myTeam && c.phase === 'bidding' ? this.canAfford(myTeam, min, this.catalog.get(c.id)) : null,
@@ -1822,11 +1810,10 @@ class Room {
       paused: this.paused,
       held: this.held,
       round: this.round,
-      upcoming: this.maskQueue(this.queue.slice(0, 12)),
-      sets: this.status === 'auction' ? this.groupSets(this.maskQueue(this.queue)) : this.status === 'lobby' ? this.setsPreview() : [],
+      upcoming: this.queue.slice(0, 12),
+      sets: this.status === 'auction' ? this.groupSets(this.queue) : this.status === 'lobby' ? this.setsPreview() : [],
       queueLength: this.queue.length,
-      remainingIds: this.maskQueue(this.queue).map((q) => q.id),
-      mysteryCards: this.mysteryCards(),
+      remainingIds: this.queue.map((q) => q.id),
       totalInPool: this.totalInPool,
       unsold: this.unsold,
       log: this.log.slice(0, 60),
@@ -1892,24 +1879,6 @@ class Room {
         : {},
     };
   }
-  // Queue entries as players see them: a mystery player's real id is swapped for its mask id
-  maskQueue(queue) {
-    return queue.map((q) => (q.mystery ? { id: q.mask, set: q.set, mystery: true } : q));
-  }
-  // What everyone may know about each hidden player: role, the one-line description,
-  // capped/overseas and base price. Never the name, country or rating.
-  mysteryCards() {
-    const out = {};
-    const list = this.status === 'lobby' ? this.plannedQueue() : this.status === 'auction' ? this.queue : [];
-    const add = (q) => {
-      const p = this.catalog.get(q.id);
-      if (p) out[q.mask] = { role: p.role, bowlType: p.bowlType, desc: p.desc, capped: p.capped, overseas: p.overseas, basePrice: p.basePrice };
-    };
-    for (const q of list) if (q.mystery) add(q);
-    const c = this.current;
-    if (this.status === 'auction' && c?.mystery && c.phase === 'bidding') add({ id: c.id, mask: c.mask });
-    return out;
-  }
   // Consecutive queue entries grouped into sets: [{ name, ids }]
   groupSets(queue) {
     const out = [];
@@ -1923,12 +1892,11 @@ class Room {
   // The auction order is drawn in the lobby (and redrawn when pool settings change or the host
   // reshuffles), so the Sets tab shows exactly what's coming
   plannedQueue() {
-    const key = `${this.settings.poolSize}:${this.settings.uncappedSets !== false}:${this.settings.shuffleSets !== false}:${this.settings.mystery !== false}`;
+    const key = `${this.settings.poolSize}:${this.settings.uncappedSets !== false}:${this.settings.shuffleSets !== false}`;
     if (this._previewKey !== key) {
       this._previewKey = key;
       this._planned = buildQueue([...this.catalog.values()], this.settings);
-      if (this.settings.mystery !== false) markMystery(this._planned);
-      this._preview = this.groupSets(this.maskQueue(this._planned));
+      this._preview = this.groupSets(this._planned);
     }
     return this._planned;
   }

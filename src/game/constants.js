@@ -30,7 +30,6 @@ const DEFAULT_SETTINGS = {
   poolSize: 'full',      // quick | standard | full
   uncappedSets: true,    // uncapped sets come after all capped ones; off leaves them out
   shuffleSets: true,
-  mystery: true,         // one hidden player per set (not the marquee)
 };
 
 // What the host can still change: the pace of the auction

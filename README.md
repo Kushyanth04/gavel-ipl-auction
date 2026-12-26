@@ -144,8 +144,6 @@ Forgot PIN: run `node scripts/reset-pin.js <player id> <new pin>` with the same 
 
 The auction runs the full list by default. One marquee set opens it (with "Mix it up" on, a random 8 of the top 20 capped players, so the opener changes every game); the other capped players are split into role sets of similar strength, so every set has a star or two and the big names keep coming all the way through. About 5 sets of well-known uncapped players (Sooryavanshi, Priyansh Arya, Nitish Rana...) are mixed in after the first 3 capped sets, and the rest of the uncapped come last. With "Mix it up" on (default) the set order and the order inside each set are shuffled every game; the order is drawn in the lobby so everyone can see what's coming, and the host can reshuffle it there. Turn it off for the classic fixed order.
 
-**Mystery players** (lobby toggle, on by default): one player in every set except the marquee is hidden as "❓ Mystery player" until the hammer. Everyone sees the role, a one-line description (batting hand and position, bowling style, batting or bowling all-rounder), capped or uncapped, overseas or not, and the base price. Never the name, country or rating. Mystery players can't be starred, and bots value them from the same base price and role the humans see.
-
 During the auction the host can skip any upcoming set from the Sets tab or skip the remaining uncapped sets in one tap.
 
 Sets follow the real auction order: two marquee sets, then rounds of capped batters, all-rounders, wicketkeepers, fast bowlers and spinners, each followed by the same five categories for uncapped players. Pool sizes: Quick (90 capped + 30 uncapped), Standard (170 + 80, the default) or the full library.
@@ -195,7 +193,7 @@ src/data/styles.js     Batting hand, bowling style and the one-line description
 public/                Vanilla JS client (no build step)
 test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
 test/judge.test.js     Prompt, reply parser, gap points, guessing game
-test/mystery.test.js   Mystery player stays hidden until the hammer; descriptions
+test/desc.test.js      Every player has a description line, and it reaches the judge prompt
 test/bots.test.js      1 human + 3 bots, full quick auction
 test/autobot.test.js   automatic bot for small rooms, bot vote, skip-set vote
 test/persist.test.js   restart mid-auction and come back; player IDs, PINs and history

@@ -812,11 +812,8 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .tbtn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .judge-flag { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(255,182,39,.55); color: var(--text); }
 
-/* player description line + mystery player */
+/* player description line */
 .player-desc { color: var(--muted); font-size: 14px; margin: 2px 0 6px; }
-.chip.mystery { border-style: dashed; }
-.set-chip.mystery { border-style: dashed; cursor: default; }
-.prow.mystery .nm { font-style: italic; }
 
 /* ======================================================================
    New look (html.look-new, opt-in until approved)
@@ -861,10 +858,9 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .look-new input, .look-new select { border-radius: 8px; }
 .look-new .player-hero { padding: 20px 24px 6px; }
 .look-new .player-name .gi { width: .8em; height: .8em; vertical-align: -0.06em; color: var(--os); }
-.look-new .chip.mystery { border: 1px dashed var(--line-2); background: none; }
 
 /* Icon colours. Each colour means one thing across the game: gold for winning, purple for
-   the hidden and the predicted (oracle, mission, mystery), green for done, red for stop.
+   the hidden and the predicted (oracle, mission), green for done, red for stop.
    Trophy, crown and oracle get a soft glow. Icons inside filled buttons keep the button's ink. */
 .look-new .gi-trophy, .look-new .gi-crown, .look-new .gi-medal, .look-new .gi-starOn,
 .look-new .gi-bolt, .look-new .gi-sparkle { color: var(--amber); }
@@ -888,7 +884,6 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .look-new .player-meta { margin-top: 10px; }
 .look-new .player-hero > :first-child { min-width: 0; }
 .look-new .player-name { overflow-wrap: break-word; }
-.look-new .chip.mystery { white-space: normal; }
 
 /* Player name in Big Shoulders Display: tall stadium-sign capitals */
 .look-new .player-name { font-family: 'Big Shoulders Display', var(--wide); font-weight: 800; font-size: clamp(40px, 12vw, 60px); line-height: .98; letter-spacing: .01em; text-transform: uppercase; }
