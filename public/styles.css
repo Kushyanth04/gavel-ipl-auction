@@ -966,3 +966,7 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .bseg-season select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; font-size: 16px; }
 .bseg-season:not(.on) select { pointer-events: none; }
 .bseg-season:has(select:focus-visible) { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+/* host marker: gavel + "Host" */
+.host-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(255,182,39,.14); color: var(--amber); font-size: 11.5px; font-weight: 700; vertical-align: 2px; white-space: nowrap; }
+.host-chip .gi { width: 13px; height: 13px; color: inherit; filter: none; }

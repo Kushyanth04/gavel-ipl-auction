@@ -399,10 +399,10 @@
         ${S.me.isHost ? `<div class="menu-row">${S.status === 'auction' ? '<button class="btn sm" id="pplBotSeat">🤖 Add a bot seat</button>' : ''}${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
-          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' 👑' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
+          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' <span class="host-chip">🔨 Host</span>' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
           ${m.bot ? '' : `<button class="btn sm ghost" data-peek="${esc(m.userId)}" title="Stats">📊</button>`}
           ${S.me.isHost && !m.isHost && m.online && !m.bot ? `<button class="btn sm" data-mkhost="${esc(m.userId)}">Make host</button>` : ''}</div>`).join('')}</div>
-        ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">👑 Take over as host</button>` : ''}
+        ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">🔨 Take over as host</button>` : ''}
         <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-x="0">Close</button></div></div></div>`;
     };
     draw();
@@ -516,7 +516,7 @@
         if (e.target.closest('#hbClaim')) call('host:claim');
       };
     }
-    const txt = `<span class="small">${esc(host.name)} (host) is offline.</span><button class="btn sm gold" id="hbClaim">👑 Take over as host</button><button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
+    const txt = `<span class="small">${esc(host.name)} (host) is offline.</span><button class="btn sm gold" id="hbClaim">🔨 Take over as host</button><button class="btn sm ghost" data-x aria-label="Dismiss">✕</button>`;
     if (el.dataset.t !== txt) { el.innerHTML = txt; el.dataset.t = txt; }
   }
 
@@ -1044,7 +1044,7 @@
     const hist = S.history?.length ? `<div class="small muted" style="margin-top:10px">Game #${S.gameNo} · Past winners: ${S.history.map((h) => `#${h.gameNo} ${h.winner}`).join(', ')}</div>` : '';
     $('#members').innerHTML = hist + S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
       <b class="grow">${esc(m.name)}${m.userId === userId ? ' <span class="muted small">(you)</span>' : ''}</b>
-      ${m.isHost ? '<span class="chip gold">Host</span>' : ''}${m.team ? teamBadge(m.team) : '<span class="chip">Spectator</span>'}
+      ${m.isHost ? '<span class="host-chip">🔨 Host</span>' : ''}${m.team ? teamBadge(m.team) : '<span class="chip">Spectator</span>'}
       ${m.bot && S.me.isHost ? `<button class="btn sm ghost" data-rmbot="${m.team}" aria-label="Remove bot">✕</button>` : ''}</div>`).join('');
     const nBots = S.members.filter((m) => m.bot).length;
     const freeTeams = S.teams.filter((t) => !t.owner).length;
