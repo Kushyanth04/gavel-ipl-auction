@@ -85,6 +85,20 @@ const SCHEMA = [
     PRIMARY KEY (code, uid)
   )`,
   `CREATE INDEX IF NOT EXISTS group_members_uid ON group_members (uid)`,
+  // One line per finished game: totals for the season wrapped and the three highlight cards
+  `CREATE TABLE IF NOT EXISTS game_summaries (
+    room_code TEXT NOT NULL,
+    game_no INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    group_code TEXT,
+    spend INTEGER,
+    sold INTEGER,
+    wars INTEGER,
+    trades INTEGER,
+    highlights_json TEXT,
+    PRIMARY KEY (room_code, game_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS game_summaries_group ON game_summaries (group_code)`,
 ];
 // columns added after the first release (ALTER fails harmlessly once they exist)
 const ADDED_COLUMNS = [
@@ -224,6 +238,38 @@ module.exports = {
         l.megaPoints ?? null, l.finalPoints ?? null, l.missionText || null],
     })), 'write'));
   },
+  recordSummary(x) {
+    if (!x) return;
+    enqueue('recordSummary', () => client.execute({
+      sql: `INSERT OR REPLACE INTO game_summaries (room_code,game_no,ts,group_code,spend,sold,wars,trades,highlights_json) VALUES (?,?,?,?,?,?,?,?,?)`,
+      args: [x.roomCode, x.gameNo, x.ts, x.groupCode || null, x.spend, x.sold, x.wars, x.trades, JSON.stringify(x.highlights || null)],
+    }));
+  },
+  // resolves once every queued write so far has landed
+  async writesDone() {
+    while (pendingWrites > 0) await chain;
+  },
+  // Everything a group's seasons are built from: members, their history lines, and game summaries
+  async groupSeasonData(code) {
+    const g = await this.group(code);
+    if (!g) return null;
+    const m = await client.execute({
+      sql: 'SELECT p.uid, p.handle, p.name FROM group_members gm JOIN profiles p ON p.uid = gm.uid WHERE gm.code = ?',
+      args: [code],
+    });
+    const members = m.rows.map((x) => ({ ...x }));
+    if (!members.length) return { group: g, members, rows: [], summaries: [] };
+    const marks = members.map(() => '?').join(',');
+    const h = await client.execute({ sql: `SELECT * FROM game_history WHERE uid IN (${marks})`, args: members.map((x) => x.uid) });
+    const rows = h.rows.map((x) => ({ ...x }));
+    const rooms = [...new Set(rows.map((x) => x.room_code))];
+    let summaries = [];
+    if (rooms.length) {
+      const sm = await client.execute({ sql: `SELECT * FROM game_summaries WHERE room_code IN (${rooms.map(() => '?').join(',')})`, args: rooms });
+      summaries = sm.rows.map((x) => ({ ...x }));
+    }
+    return { group: g, members, rows, summaries };
+  },
   async history(uid, limit = 10) {
     const r = await client.execute({ sql: 'SELECT * FROM game_history WHERE uid = ? ORDER BY ts DESC LIMIT ?', args: [uid, limit] });
     return r.rows.map((x) => ({ ...x }));
@@ -277,6 +323,14 @@ module.exports = {
     // an empty group goes away
     const left = await this.groupSize(code);
     if (!left) await client.execute({ sql: 'DELETE FROM friend_groups WHERE code = ?', args: [code] });
+  },
+  async allGroups() {
+    const r = await client.execute('SELECT code,name FROM friend_groups');
+    return r.rows.map((x) => ({ ...x }));
+  },
+  async groupByRoom(roomCode) {
+    const r = await client.execute({ sql: 'SELECT code,name,room_code FROM friend_groups WHERE room_code = ?', args: [roomCode] });
+    return r.rows[0] ? { ...r.rows[0] } : null;
   },
   async setGroupRoom(code, roomCode) {
     await client.execute({ sql: 'UPDATE friend_groups SET room_code = ? WHERE code = ?', args: [roomCode, code] });

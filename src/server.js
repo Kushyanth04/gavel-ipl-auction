@@ -12,6 +12,7 @@ const REACTIONS = ['🔥', '😂', '💸', '🤡'];
 const BANTER = ['Paisa barbaad 💸', 'Steal deal! 🤑', 'Overpaid much? 😂', 'Enti ra idi? 🤦'];
 const { LineupError } = require('./game/lineup');
 const { buildPrompt, parseReply, heuristicJudge } = require('./game/judge');
+const seasons = require('./game/seasons');
 
 const PORT = Number(process.env.PORT) || 3000;
 // ---------- WebRTC ICE servers for voice chat ----------
@@ -111,9 +112,56 @@ function newCode() {
 
 function wire(room) {
   room.fx = fxRoom;
-  // a finished game adds one line per player to their profile history
-  room.onGameFinal = (lines) => store.recordGames(lines);
+  // a finished game adds one line per player to their profile history, plus the game's totals;
+  // once they're saved, a group room's season standings are worked out again
+  room.onGameFinal = (lines, summary) => {
+    store.recordGames(lines);
+    store.recordSummary(summary);
+    store.writesDone().then(() => refreshSeason(room));
+  };
   return room;
+}
+
+// ---------- group seasons ----------
+async function loadSeasons(code) {
+  const d = await store.groupSeasonData(code);
+  if (!d) return null;
+  return { group: d.group, seasons: seasons.buildSeasons({ code, roomCode: d.group.room_code, members: d.members, rows: d.rows, summaries: d.summaries }) };
+}
+// One line per group in the logs at startup: where each group's season stands
+async function logSeasons() {
+  try {
+    for (const g of await store.allGroups()) {
+      const x = await loadSeasons(g.code);
+      if (!x) continue;
+      const done = x.seasons.filter((s) => s.complete).length;
+      const cur = x.seasons[x.seasons.length - 1];
+      console.log(`Season check: ${g.name} has ${done} finished season(s); season ${cur.no} has ${cur.games} of ${cur.of} games`);
+    }
+  } catch (e) {
+    console.error('season check failed', e.message);
+  }
+}
+// A group room shows the group's season: the one in progress, or the one its last game finished
+async function refreshSeason(room) {
+  try {
+    if (!room.groupCode) {
+      const g = await store.groupByRoom(room.code);
+      if (!g) return;
+      room.groupCode = g.code;
+      room.groupName = g.name;
+    }
+    const x = await loadSeasons(room.groupCode);
+    if (!x) return;
+    const latest = x.seasons.filter((s) => s.games).slice(-1)[0] || x.seasons[x.seasons.length - 1];
+    room.season = {
+      code: room.groupCode, name: x.group.name, no: latest.no, games: latest.games, of: latest.of,
+      complete: latest.complete, champion: latest.awards.champion?.name || null, rows: latest.rows,
+    };
+    room.touch();
+  } catch (e) {
+    console.error('season refresh failed', room.code, e.message);
+  }
 }
 function makeRoom(code, hostId) {
   const room = wire(new Room({ code, hostId, catalog, emit: emitRoom }));
@@ -136,6 +184,8 @@ async function restoreRooms() {
     }
   }
   console.log(`Restored ${rooms.size} room(s) from ${store.remote ? 'Turso' : 'the local database'}`);
+  for (const room of rooms.values()) refreshSeason(room);
+  logSeasons();
 }
 
 // ---------- HTTP ----------
@@ -313,7 +363,17 @@ io.on('connection', (socket) => {
     uid = cleanId(uid);
     const [profile, stats, history] = await Promise.all([store.profileByUid(uid), store.stats(uid), store.history(uid, 30)]);
     const groups = profile ? await store.groupsFor(uid) : [];
-    for (const g of groups) { g.live = liveRoom(g.roomCode); delete g.roomCode; }
+    for (const g of groups) {
+      g.live = liveRoom(g.roomCode);
+      delete g.roomCode;
+      try {
+        const x = await loadSeasons(g.code);
+        g.season = x ? seasons.seasonView(x.seasons, uid) : null;
+      } catch (e) {
+        console.error('season view failed', g.code, e.message);
+        g.season = null;
+      }
+    }
     return { profile: profile ? { handle: profile.handle, name: profile.name } : null, stats, history, groups };
   });
   handle('profile:rename', async ({ userId: uid, name }) => {
@@ -336,12 +396,28 @@ io.on('connection', (socket) => {
     code = cleanGroupCode(code);
     const g = await store.group(code);
     if (!g || !(await store.inGroup(code, me.uid))) throw new GameError('You are not in that group.');
-    if (g.room_code && rooms.has(g.room_code)) return { code: g.room_code, existing: true };
+    if (g.room_code && rooms.has(g.room_code)) {
+      const ex = rooms.get(g.room_code);
+      if (!ex.groupCode) { ex.groupCode = code; ex.groupName = g.name; refreshSeason(ex); }
+      return { code: g.room_code, existing: true };
+    }
     const r = makeRoom(newCode(), me.uid);
     r.groupName = g.name;
+    r.groupCode = code;
     r.addChat(null, `${me.name} started this room for ${g.name}.`);
     await store.setGroupRoom(code, r.code);
+    refreshSeason(r);
     return { code: r.code, existing: false };
+  });
+  // A season wrapped for one of your groups, personalised for you
+  handle('group:wrapped', async ({ userId: uid, code, season }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    if (!(await store.inGroup(code, me.uid))) throw new GameError('You are not in that group.');
+    const x = await loadSeasons(code);
+    const s = x?.seasons.find((v) => v.no === Number(season));
+    if (!s || !s.games) throw new GameError('That season has no games yet.');
+    return { group: { code, name: x.group.name }, wrapped: seasons.wrappedFor(s, me.uid) };
   });
   // Someone's stats card, tapped from the room's player list
   handle('profile:peek', async ({ targetUserId }) => {

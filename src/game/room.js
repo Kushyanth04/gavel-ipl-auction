@@ -20,6 +20,18 @@ const XI_RESERVE_PRICE = 30; // lakhs reserved per empty XI slot so nobody ends 
 
 class GameError extends Error {}
 
+// The squad player a judge line is about: full name first, else a surname only one player has
+function findNamed(text, squad) {
+  const low = ` ${String(text || '').toLowerCase()} `;
+  if (!low.trim()) return null;
+  const full = squad.filter((p) => low.includes(p.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)[0];
+  if (full) return full;
+  const sur = (p) => p.name.split(' ').slice(-1)[0].toLowerCase().replace(/[^a-z]/g, '');
+  const counts = new Map();
+  for (const p of squad) counts.set(sur(p), (counts.get(sur(p)) || 0) + 1);
+  return squad.find((p) => sur(p).length >= 4 && counts.get(sur(p)) === 1 && new RegExp(`[^a-z]${sur(p)}[^a-z]`).test(low)) || null;
+}
+
 class Room {
   constructor({ code, hostId, catalog, emit }) {
     this.code = code;
@@ -739,7 +751,7 @@ class Room {
     this.sold[c.id] = { team, price, ts: Date.now() };
     store.savePurchase(this.code, c.id, team, price);
     this.log.unshift({ type: 'sold', id: c.id, team, price, ts: Date.now(), bids: c.bidCount || 0, rivals: (c.bidders || []).length, rtm });
-    (this.buys[team] = this.buys[team] || []).push({ id: c.id, price, stage: this.stage, set: c.set, bidders: [...(c.bidders || [])], clutch: !rtm && c.bid?.team === team && !!c.bid?.clutch });
+    (this.buys[team] = this.buys[team] || []).push({ id: c.id, price, stage: this.stage, set: c.set, bidders: [...(c.bidders || [])], bids: c.bidCount || 0, clutch: !rtm && c.bid?.team === team && !!c.bid?.clutch });
     this.commentate(c, team, price);
     this.fx(this, { type: 'sold', id: c.id, team, price });
   }
@@ -1589,10 +1601,65 @@ class Room {
     }
     if (names.length) this.addChat(null, `🏆 Game ${this.gameNo} champion${names.length > 1 ? 's' : ''}: ${names.join(', ')} with ${top} points.`);
     try {
-      this.onGameFinal?.(this.gameLines(tot));
+      this.result.highlights = this.highlights();
+    } catch (e) {
+      console.error('could not work out highlights', this.code, e.message);
+    }
+    try {
+      this.onGameFinal?.(this.gameLines(tot), this.gameSummary());
     } catch (e) {
       console.error('could not record game history', this.code, e.message);
     }
+  }
+  // The group season as this player sees it (set by the server for group rooms)
+  seasonFor(uid) {
+    const s = this.season;
+    if (!s) return null;
+    const rows = s.rows.map((r, i) => ({ name: r.name, points: r.points, move: r.move ?? null, me: r.uid === uid, rank: i + 1 }));
+    const me = rows.find((r) => r.me);
+    return { code: s.code, name: s.name, no: s.no, games: s.games, of: s.of, complete: s.complete, champion: s.champion, rows, me: me ? { rank: me.rank, points: me.points } : null };
+  }
+  // Who owns a team right now (human or bot)
+  ownerOf(team) {
+    return [...this.members.values()].find((m) => m.team === team) || null;
+  }
+  // The final squad of a team, with what was paid
+  squadOf(team) {
+    return Object.entries(this.sold).filter(([, s]) => s.team === team)
+      .map(([id, s]) => ({ ...(this.catalog.get(Number(id)) || this.catalog.get(id)), price: s.price })).filter((p) => p.name);
+  }
+  // Three highlight cards for the final results: the biggest bidding war, and the cheapest of the
+  // judge's best buys and the priciest of its worst buys (so no player rating is ever shown)
+  highlights() {
+    const all = Object.entries(this.buys).flatMap(([team, list]) => list.map((b) => ({ ...b, team })));
+    const warBuy = all.filter((b) => (b.bidders || []).length >= 2)
+      .sort((a, b) => b.bidders.length - a.bidders.length || (b.bids || 0) - (a.bids || 0) || b.price - a.price)[0];
+    const war = warBuy ? {
+      player: this.catalog.get(warBuy.id)?.name || warBuy.id, team: warBuy.team, price: warBuy.price,
+      teams: warBuy.bidders.length, bids: warBuy.bids || null, owner: this.ownerOf(warBuy.team)?.name || null,
+    } : null;
+    const picks = (field) => {
+      const out = [];
+      for (const t of this.result?.teams || []) {
+        const p = findNamed(t[field], this.squadOf(t.team));
+        if (p) out.push({ player: p.name, team: t.team, price: p.price, owner: this.ownerOf(t.team)?.name || null, ownerUid: this.ownerOf(t.team)?.bot ? null : this.ownerOf(t.team)?.userId || null });
+      }
+      return out;
+    };
+    const steal = picks('bestBuy').sort((a, b) => a.price - b.price)[0] || null;
+    const overpay = picks('worstBuy').sort((a, b) => b.price - a.price)[0] || null;
+    return { war, steal, overpay };
+  }
+  // Totals for this game, saved for the group's season wrapped
+  gameSummary() {
+    const all = Object.values(this.buys).flat();
+    return {
+      roomCode: this.code, gameNo: this.gameNo, ts: Date.now(), groupCode: this.groupCode || null,
+      spend: all.reduce((a, b) => a + (b.price || 0), 0), sold: all.length,
+      wars: all.filter((b) => (b.bidders || []).length >= 3).length,
+      trades: (this.offers || []).filter((o) => o.status === 'accepted').length,
+      highlights: this.result?.highlights || null,
+    };
   }
   // One history line per human owner for this finished game (goes to their profile)
   gameLines(tot = this.gameTotals()) {
@@ -1727,6 +1794,7 @@ class Room {
       points: this.points, pointsLog: this.pointsLog, rtmCards: this.rtmCards,
       botVote: this.botVote || null, startsAt: this.startsAt || null, quiz: this.quiz, oracles: this.oracles, trophies: this.trophies, homeHost: this.homeHost || null, missions: this.missions, buys: this.buys, megaPurseLeft: this.megaPurseLeft,
       missionsScored: this.missionsScored, missionPts: this.missionPts, oraclePts: this.oraclePts, gameBonus: this.gameBonus, skipVote: this.skipVote || null, maxSale: this.maxSale, commentFlags: this.commentFlags, judgeStatus: this.judgeStatus || null, lineupsBefore: this._lineupsBefore || null,
+      groupCode: this.groupCode || null, groupName: this.groupName || null,
       members: [...this.members.values()].map(({ sockets, ...m }) => m),
     };
   }
@@ -1734,6 +1802,7 @@ class Room {
     const r = new Room({ code, hostId, catalog, emit });
     Object.assign(r, {
       status: data.status, settings: { ...DEFAULT_SETTINGS, ...data.settings, ...FIXED_RULES }, queue: data.queue || [],
+      groupCode: data.groupCode || null, groupName: data.groupName || null,
       totalInPool: data.totalInPool || 0, current: data.current, sold: data.sold || {}, unsold: data.unsold || [],
       wishlists: data.wishlists || {}, done: data.done || {}, held: data.held || null, round: data.round || 'main',
       log: data.log || [], chat: data.chat || [], lineups: data.lineups || {}, result: data.result || null,
@@ -1824,6 +1893,7 @@ class Room {
       starredTotal: ['auction', 'trading'].includes(this.status) ? Object.keys(this.wishCounts()).length : 0,
       myLineup: myTeam ? this.lineups[myTeam] || null : null,
       result: this.status === 'results' ? this.result : null,
+      season: this.seasonFor(userId),
       judgeError: this.judgeError,
       judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,
       quiz: this.status === 'judging' && this.quiz ? {

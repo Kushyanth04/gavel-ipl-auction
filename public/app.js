@@ -847,13 +847,10 @@
     if (r.ok) showCardModal(r, back);
   }
   // ---------- friend groups (their own card on the home screen) ----------
-  const avg1 = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
   // Leaderboards only (Stats → Groups): tap a row for that player's stats
   function renderBoards(groups) {
     if (!groups.length) return '<p class="small muted">Join or make a group in the Groups card above to see leaderboards here.</p>';
-    return groups.map((g) => `<h3 class="pf-sub">${esc(g.name)}</h3><table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th title="Games">G</th><th title="Points">Pts</th><th title="Average finish">Avg</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
-      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${avg1(m.avg_rank)}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>`).join('')
-      + '<p class="small muted" style="margin-top:8px">Tap a player for their full stats. 🏆 titles · G games · Avg finish · 🎯 missions · 🔮 guessing points.</p>';
+    return groups.map(groupBoardHtml).join('') + '<p class="small muted" style="margin-top:12px">Tap a player for their full stats.</p>';
   }
   function renderGroupsBox() {
     const box = $('#groupsBox');
@@ -866,6 +863,7 @@
     }
     const card = (g) => `<div class="grp">
       <div class="grp-head"><b>${esc(g.name)}</b><span class="small muted">${g.live ? '<span class="live-dot"></span> playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></div>
+      ${groupSeasonLine(g)}
       <button class="btn ${g.live ? 'gold' : 'green'} block big" data-groom="${g.code}">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for the group'}</button>
       <div class="grp-members">${g.members.map((m) => `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${esc(m.handle)}</button>`).join('')}</div>
       <div class="pf-form gform"><input data-addid maxlength="16" placeholder="Add a friend by player ID" autocapitalize="none" aria-label="Friend's player ID" /><button class="btn" data-add="${g.code}">Add</button></div>
@@ -891,6 +889,9 @@
   async function onStatsClick(e) {
     const st = e.target.closest('[data-stab]');
     if (st) { ui.statsTab = st.dataset.stab; return renderStatsBox(); }
+    const bt = e.target.closest('[data-btab]');
+    if (bt) { const [c, t] = bt.dataset.btab.split(':'); ui.boardTab = { ...(ui.boardTab || {}), [c]: t }; return renderStatsBox(); }
+    if (e.target.closest('[data-wrap]')) return;
     const who = e.target.closest('[data-who]');
     if (who) return lookupCard(who.dataset.who);
     const gr = e.target.closest('[data-groom]');
@@ -1000,6 +1001,7 @@
     const fresh = setView('lobby', `${topbar('<span id="hostStart"></span>')}<div class="page"><div class="lobby">
       <div>
         <div class="card pad">
+          <div id="seasonChip"></div>
           <div class="row"><h2 style="font-size:28px">Pick your franchise</h2><div class="spacer"></div><button class="btn sm" id="shareBtn">Invite friends</button></div>
           <p class="small muted" style="margin:4px 0 12px">One owner per team. Tap your team again to give it up.</p>
           <div class="team-grid" id="lobbyTeams"></div>
@@ -1020,6 +1022,7 @@
       };
       if (!['sets', 'pool', 'chat'].includes(ui.tab)) ui.tab = 'sets';
     }
+    { const c = seasonChipHtml(); const el = $('#seasonChip'); if (el && el.dataset.html !== c) { el.innerHTML = c; el.dataset.html = c; } }
     $('#hostStart').innerHTML = S.me.isHost
       ? `<button class="btn gold" id="startBtn">Start auction</button>`
       : `<span class="muted small">Waiting for host to start…</span>`;
@@ -2129,7 +2132,7 @@
       renderPostPanel();
       if (!ui.reveal) {
         if (ui.resultFinal !== !!S.final) { ui.resultFinal = !!S.final; drawResults(); }
-        else refreshStandings();
+        else { refreshStandings(); refreshSeasonBox(); }
       }
       return;
     }
@@ -2236,6 +2239,10 @@
     if (cb) morph(cb, champHtml());
   }
   function drawResults() {
+    drawResultsPage();
+    refreshSeasonBox();
+  }
+  function drawResultsPage() {
     const r = S.result;
     if (!r) return;
     const w = S.teams.find((t) => t.code === r.winner);
@@ -2245,7 +2252,8 @@
     const lu = r.lineups || {};
     $('#resultsPage').innerHTML = `
       ${S.final ? `<div class="card pad champ-card" id="champBox">${champHtml()}</div>` : ''}
-      ${S.final ? `<div id="standingsBox">${standingsHtml()}</div>` : ''}
+      ${S.final ? `<div id="hlBox">${highlightsHtml()}</div>` : ''}
+      ${S.final ? `<div id="standingsBox">${standingsHtml()}</div><div id="seasonBox"></div>` : ''}
       <div class="card winner" style="background:linear-gradient(160deg, ${w.color}55, var(--card) 60%)">
         <div class="section-title" style="margin:0 0 6px;color:var(--gold)">${r.stage === 'mini' ? 'Final verdict winner · after trades + mini auction' : 'Mega auction verdict'}</div>
         <div class="crown">🏆</div><div>${teamBadge(w.code, ';height:34px;min-width:70px;font-size:20px')}</div>
@@ -3027,6 +3035,194 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     toast('Team card saved');
   }
+
+  // ---------- group seasons: 10 games each ----------
+  const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
+  const moveTxt = (m) => (m > 0 ? `<span class="mv up">up ${m}</span>` : m < 0 ? `<span class="mv down">down ${-m}</span>` : '');
+  const wrapKey = (code, no) => `ipl_wrap_${code}_${no}`;
+  const wrapSeen = (code, no) => { try { return !!localStorage.getItem(wrapKey(code, no)); } catch { return false; } };
+  const crore = (l) => (l >= 100 ? `₹${Math.round(l / 100).toLocaleString('en-IN')} Cr` : fmt(l));
+  // lobby of a group room: which game of the season this is
+  function seasonChipHtml() {
+    const s = S.season;
+    if (!s) return '';
+    const no = s.complete ? s.no + 1 : s.no;
+    const g = s.complete ? 1 : s.games + 1;
+    return g === s.of
+      ? `<div class="season-chip final">👑 Final game of season ${no}</div>`
+      : `<div class="season-chip">🏆 Season ${no}, game ${g} of ${s.of}</div>`;
+  }
+  // final results: three highlight cards (bidding war, steal, overpay)
+  function highlightsHtml() {
+    const h = S.result?.highlights;
+    if (!h) return '';
+    const card = (ic, k, name, d) => `<div class="hl-card"><div class="hl-k">${ic} ${k}</div><div class="hl-nm">${esc(name)}</div><div class="hl-d">${d}</div></div>`;
+    const cards = [];
+    if (h.war) cards.push(card('⚔️', 'Bidding war', h.war.player, `${h.war.teams} teams${h.war.bids ? `, ${h.war.bids} bids` : ''}. <b>${esc(h.war.team)}</b> won him at <b>${fmt(h.war.price)}</b>.`));
+    if (h.steal) cards.push(card('✨', 'Steal of the night', h.steal.player, `<b>${fmt(h.steal.price)}</b>, and the judge picked him as <b>${esc(h.steal.team)}</b>'s best buy.`));
+    if (h.overpay) cards.push(card('👎', 'Worst overpay', h.overpay.player, `<b>${fmt(h.overpay.price)}</b>, the judge's worst buy for <b>${esc(h.overpay.team)}</b>.`));
+    if (!cards.length) return '';
+    return `<div class="hl-head"><b>Highlights</b>${cards.length > 1 ? '<span class="small muted">swipe</span>' : ''}</div><div class="hl-strip">${cards.join('')}</div>`;
+  }
+  // final results of a group game: the season so far, or the season-over banner after game 10
+  function seasonHtml() {
+    const s = S.season;
+    if (!s || !S.final || !s.games) return '';
+    if (s.complete) {
+      return `<div class="season-banner"><div class="t">That's season ${s.no} done</div>
+        <div class="s">${esc(s.champion || s.rows[0]?.name || '')} wins season ${s.no} on ${s.rows[0]?.points ?? 0} points.${s.me ? ` You finished ${ordinal(s.me.rank)}.` : ''}</div>
+        <button class="btn wrap-btn" data-wrap="${s.code}:${s.no}">Watch season wrapped</button></div>`;
+    }
+    const rows = s.rows.slice(0, 3);
+    const mine = s.rows.find((r) => r.me);
+    if (mine && mine.rank > 3) rows.push(mine);
+    const left = s.of - s.games;
+    return `<div class="card season-strip"><div class="ss-h"><b>Season ${s.no}</b><span class="small muted">game ${s.games} of ${s.of}</span></div>
+      <div class="sprog"><i style="width:${(s.games / s.of) * 100}%"></i></div>
+      <table class="smini">${rows.map((r) => `<tr class="${r.me ? 'me' : ''}"><td>${r.rank} ${esc(r.name)} ${moveTxt(r.move)}</td><td>${r.points}</td></tr>`).join('')}</table>
+      <div class="small muted">${left} game${left === 1 ? '' : 's'} left. Full table in Stats, Groups.</div></div>`;
+  }
+  function refreshSeasonBox() {
+    const box = $('#seasonBox');
+    if (!box) return;
+    const html = seasonHtml();
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  }
+  // home Groups card: one line about the season
+  function groupSeasonLine(g) {
+    const sv = g.season;
+    if (!sv) return '';
+    const l = sv.latest;
+    if (l.complete && !wrapSeen(g.code, l.no)) return `<button class="grp-season ready" data-wrap="${g.code}:${l.no}">Season ${l.no} wrapped is ready. Tap to watch.</button>`;
+    const c = sv.current;
+    if (!c.games) return `<div class="grp-season">Season ${c.no} starts with your next game.</div>`;
+    return `<div class="grp-season">Season ${c.no}, ${c.games} of ${c.of} played.${c.me ? ` You're ${ordinal(c.me.rank)} on ${c.me.points}.` : ''}</div>`;
+  }
+  // Stats → Groups: season table, all-time table, past seasons
+  function groupBoardHtml(g) {
+    const sv = g.season;
+    const tab = (ui.boardTab || {})[g.code] || 'season';
+    const allTime = `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th title="Games">G</th><th title="Points">Pts</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
+      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>
+      <p class="small muted" style="margin-top:8px">All games, in any room. 🏆 titles, G games, 🎯 missions, 🔮 guessing points.</p>`;
+    if (!sv) return `<h3 class="pf-sub">${esc(g.name)}</h3>${allTime}`;
+    const c = sv.current;
+    const seasonTable = c.games ? `<table class="gboard"><thead><tr><th></th><th>Player</th><th>Played</th><th title="Wins">🏆</th><th>Top 3</th><th>Points</th></tr></thead>
+      <tbody>${c.rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>
+      <p class="small muted" style="margin-top:8px">Every game counts. Points per game: 1st 10, 2nd 6, 3rd 4, 4th 3, 5th 2, everyone else 1. Ties go to most wins, then most top-3 finishes.</p>`
+      : `<p class="small muted">No games yet in season ${c.no}. It starts with the group's next game.</p>`;
+    const past = sv.past.length ? sv.past.map((p) => `<div class="past-row"><span>Season ${p.no}${p.champion ? `, won by <b>${esc(p.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${p.no}">Watch wrapped</button></div>`).join('')
+      : `<p class="small muted">None yet. Season ${c.no} ends after game ${c.of}.</p>`;
+    return `<h3 class="pf-sub">${esc(g.name)}</h3>
+      <div class="small muted">${c.games ? `Season ${c.no}, game ${c.games} of ${c.of}` : `Season ${c.no} starts with the group's next game`}</div><div class="sprog"><i style="width:${(c.games / c.of) * 100}%"></i></div>
+      <div class="seg2"><button class="${tab === 'season' ? 'on' : ''}" data-btab="${g.code}:season">Season ${c.no}</button><button class="${tab === 'all' ? 'on' : ''}" data-btab="${g.code}:all">All-time</button></div>
+      ${tab === 'season' ? seasonTable : allTime}
+      <div class="past-h">Past seasons</div>${past}`;
+  }
+
+  // ---------- season wrapped: slides you tap through ----------
+  async function openWrapped(code, no) {
+    const r = await call('group:wrapped', { userId, code, season: no });
+    if (!r.ok) return;
+    const w = r.wrapped;
+    const a = w.awards;
+    const slides = [];
+    const head = `<div class="wr-top"><span>${esc(r.group.name)}</span><span>Season ${w.no} wrapped</span></div>`;
+    const st = w.stats || {};
+    const statGrid = st.spend != null
+      ? `<div class="wr-stats"><div><b>${crore(st.spend)}</b>spent</div><div><b>${(st.sold || 0).toLocaleString('en-IN')}</b>players sold</div><div><b>${st.wars || 0}</b>bidding wars</div><div><b>${st.trades || 0}</b>trades</div></div>` : '';
+    slides.push({ bg: 'var(--field)', html: `<div class="wr-k">Season ${w.no}</div><div class="wr-huge" style="color:var(--amber);font-size:clamp(52px,17vw,76px)">${w.games} games.<br>${w.stats.friends} friend${w.stats.friends === 1 ? '' : 's'}.<br>1 champion.</div>${statGrid}` });
+    if (w.me) {
+      const m = w.me;
+      const lines = [`${m.wins} win${m.wins === 1 ? '' : 's'}, ${m.top3} top-3 finish${m.top3 === 1 ? '' : 'es'}, ${m.played === w.games ? `all ${w.games} games played` : `${m.played} of ${w.games} games played`}.`];
+      if (m.best) lines.push(`Best night: <b>game ${m.best.game}</b>, ${Math.round(m.best.points)} points.`);
+      if (m.favTeam) lines.push(`You picked <b>${esc(m.favTeam.team)}</b> ${m.favTeam.times} time${m.favTeam.times === 1 ? '' : 's'}.`);
+      if (m.biggest) lines.push(`Biggest buy: <b>${esc(m.biggest.text || fmt(m.biggest.price))}</b>.`);
+      slides.push({ bg: 'linear-gradient(160deg,#2B1E57,#0F2B22)', html: `<div class="wr-k">Your season, ${esc(m.name)}</div><div class="wr-huge" style="font-size:clamp(56px,19vw,80px)">You finished<br><span style="color:var(--os)">${ordinal(m.rank)}</span></div><p class="wr-p">${lines.join('<br>')}</p>` });
+    }
+    const award = (o) => slides.push({ bg: o.bg || 'var(--field)', dark: o.dark, html: `<div class="wr-k">${o.ic} ${o.k}</div><div class="wr-huge" style="font-size:${o.size || 'clamp(64px,22vw,96px)'};${o.color ? `color:${o.color}` : ''}">${o.big}</div><p class="wr-p">${o.p}</p>` });
+    if (a.everPresent?.length) award({ ic: '🎮', k: 'Ever-present', big: a.everPresent.map(esc).join('<br>'), size: a.everPresent.length > 2 ? 'clamp(40px,12vw,56px)' : undefined, p: `Played all ${w.games} games.` });
+    if (a.biggestBuy) award({ ic: '🔨', k: 'Biggest buy', big: esc(a.biggestBuy.name), p: `${esc(a.biggestBuy.text || fmt(a.biggestBuy.price))}, the most anyone paid all season.` });
+    if (a.orangeCap) award({ ic: '<span class="cap-ic"></span>', k: 'Orange Cap', big: esc(a.orangeCap.name), bg: '#FF9F43', dark: true, p: `Built the best squads all season. <b>${a.orangeCap.score}</b> judge points across ${w.games} games${a.orangeCap.by ? `, ${a.orangeCap.by} more than anyone else` : ''}.` });
+    if (a.steal) award({ ic: '✨', k: 'Steal of the season', big: esc(a.steal.player), color: 'var(--amber)', p: `${esc(a.steal.name)} got him for <b>${fmt(a.steal.price)}</b> in game ${a.steal.game}, and the judge called him ${esc(a.steal.team)}'s best buy.` });
+    if (a.missionMaster) award({ ic: '🎯', k: 'Mission master', big: esc(a.missionMaster.name), p: `${a.missionMaster.done} of ${a.missionMaster.of} secret missions done.` });
+    if (a.purpleCap) award({ ic: '<span class="cap-ic"></span>', k: 'Purple Cap', big: esc(a.purpleCap.name), bg: 'linear-gradient(160deg,#3B2A78,#1C1440)', p: `Most guessing points: <b>${a.purpleCap.points}</b>. The best at calling how the judge would see it.` });
+    if (a.runnerUp) award({ ic: '🏅', k: 'Runner-up', big: esc(a.runnerUp.name), p: `${a.runnerUp.points} points. So close.` });
+    if (a.champion) slides.push({ bg: '#FFB627', dark: true, center: true, html: `<div class="wr-crown">👑</div><div class="wr-k" style="justify-content:center">Season ${w.no} champion</div><div class="wr-huge" style="font-size:clamp(84px,30vw,130px)">${esc(a.champion.name)}</div><p class="wr-p">${a.champion.points} points. ${a.champion.wins} win${a.champion.wins === 1 ? '' : 's'}.${a.champion.by ? ` Finished on top by ${a.champion.by}.` : ''}</p>` });
+    const sumRow = (ic, k, v, cls = '') => (v ? `<div class="wr-r"><span class="${cls}">${ic} ${k}</span><b>${esc(v)}</b></div>` : '');
+    slides.push({ bg: 'var(--field)', top: true, html: `<div class="wr-huge" style="font-size:46px;margin:6px 0 10px">Season ${w.no} awards</div><div class="wr-sum">
+      ${sumRow('👑', 'Champion', a.champion?.name)}${sumRow('🏅', 'Runner-up', a.runnerUp?.name)}${sumRow('<span class="cap-ic"></span>', 'Orange Cap', a.orangeCap?.name, 'cap-o')}${sumRow('<span class="cap-ic"></span>', 'Purple Cap', a.purpleCap?.name, 'cap-p')}
+      ${sumRow('🎯', 'Mission master', a.missionMaster?.name)}${sumRow('✨', 'Steal of the season', a.steal?.name)}${sumRow('🔨', 'Biggest buy', a.biggestBuy?.name)}${sumRow('🎮', 'Ever-present', a.everPresent?.join(', '))}</div>
+      <div class="wr-btns"><button class="btn gold" data-wshare>Share image</button><button class="btn" data-wclose>Done</button></div>
+      <p class="small muted" style="margin-top:10px">Saved under Past seasons in Stats, Groups, so anyone can watch it again.</p>` });
+    try { localStorage.setItem(wrapKey(code, no), '1'); } catch { /* private mode */ }
+    let i = 0;
+    let root = $('#wrapRoot');
+    if (!root) { root = document.createElement('div'); root.id = 'wrapRoot'; document.body.appendChild(root); }
+    const CAP = '<svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 15a7.5 7.5 0 0 1 15 0z"/><path d="M15 15h6.5a1.2 1.2 0 0 1 0 2.4H15"/><path d="M12 7.5V6.5"/></svg>';
+    const draw = () => {
+      const s = slides[i];
+      root.innerHTML = `<div class="wr ${s.dark ? 'dark' : ''}" style="background:${s.bg}">
+        <div class="wr-bars">${slides.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
+        <button class="wr-x" data-wclose aria-label="Close">✕</button>${head}
+        <div class="wr-mid ${s.center ? 'center' : ''} ${s.top ? 'top' : ''}">${s.html}</div>
+        ${i < slides.length - 1 ? '<div class="wr-tap">Tap to continue</div>' : ''}</div>`;
+      root.querySelectorAll('.cap-ic').forEach((e) => (e.outerHTML = CAP));
+    };
+    root.onclick = (e) => {
+      if (e.target.closest('[data-wclose]')) { root.remove(); if (ui.profile) renderGroupsBox(); return; }
+      if (e.target.closest('[data-wshare]')) return shareWrapped(r.group.name, w);
+      const left = e.clientX < window.innerWidth / 3;
+      if (left) { if (i > 0) { i--; draw(); } return; }
+      if (i < slides.length - 1) { i++; draw(); }
+    };
+    draw();
+  }
+  // the awards as one picture for the group chat
+  async function shareWrapped(groupName, w) {
+    const a = w.awards;
+    const W = 1080, H = 1350;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    try { await document.fonts.load("800 80px 'Big Shoulders Display'"); } catch { /* fallback font */ }
+    g.fillStyle = '#0B231B'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#FFB627'; g.font = "800 120px 'Big Shoulders Display', sans-serif";
+    g.fillText(`SEASON ${w.no} AWARDS`, 72, 200);
+    g.fillStyle = 'rgba(238,240,230,.7)'; g.font = '600 38px Archivo, sans-serif';
+    g.fillText(`${groupName}, ${w.games} games`, 72, 262);
+    const rows = [['Champion', a.champion?.name], ['Runner-up', a.runnerUp?.name], ['Orange Cap', a.orangeCap?.name], ['Purple Cap', a.purpleCap?.name],
+      ['Mission master', a.missionMaster?.name], ['Steal of the season', a.steal?.name], ['Biggest buy', a.biggestBuy?.name], ['Ever-present', a.everPresent?.join(', ')]].filter((x) => x[1]);
+    let y = 380;
+    for (const [k, v] of rows) {
+      g.fillStyle = k === 'Orange Cap' ? '#FF9F43' : k === 'Purple Cap' ? '#B9A6FF' : 'rgba(238,240,230,.75)';
+      g.font = '500 40px Archivo, sans-serif'; g.fillText(k, 72, y);
+      g.fillStyle = k === 'Champion' ? '#FFB627' : '#EEF0E6'; g.font = '800 44px Archivo, sans-serif';
+      let t = v;
+      while (g.measureText(t).width > 460 && t.length > 4) t = t.slice(0, -2) + '…';
+      g.textAlign = 'right'; g.fillText(t, W - 72, y); g.textAlign = 'left';
+      g.fillStyle = 'rgba(238,240,230,.12)'; g.fillRect(72, y + 30, W - 144, 2);
+      y += 104;
+    }
+    g.fillStyle = 'rgba(238,240,230,.4)'; g.font = '600 30px Archivo, sans-serif'; g.fillText('Gavel · IPL auction with friends', 72, H - 60);
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+    const file = new File([blob], `Gavel season ${w.no} awards.png`, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], text: `${groupName}: season ${w.no} awards 🏆` }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = file.name;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    toast('Season awards saved');
+  }
+  document.addEventListener('click', (e) => {
+    const w = e.target.closest('[data-wrap]');
+    if (!w || e.target.closest('#wrapRoot')) return;
+    const [code, no] = w.dataset.wrap.split(':');
+    openWrapped(code, Number(no));
+  });
 
   // keep the phone screen on during live bidding
   let wakeLock = null;

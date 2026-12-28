@@ -33,7 +33,7 @@ A live, multiplayer IPL-style auction for your group. Everyone joins a room, cla
 - **Skip this set:** any owner can ask to skip the rest of a set; when every human owner has asked, it goes to unsold (the host can still skip on their own).
 - Chat, sold log, all squads, sounds, outbid vibration on phones, reconnect-safe (refreshing keeps your seat), and rooms survive a server restart (they come back paused, the host taps Resume).
 - **Player IDs:** pick an ID and a 4-digit PIN on the home screen and your titles, average finish and past games follow you to any phone. Guests can claim an ID later and keep the games they already played. No email, no passwords to remember.
-- **Home screen:** your player ID on top (or play as a guest), then Create a room and Join a room side by side; you pick your franchise inside the room. If one of your groups has a room going, or the room you left is still running, a banner offers to join it. Below that, a Groups card (start or join the group's room, members, add a friend, join code) and a Stats card: You, Groups leaderboards (tap anyone) and Find a player by ID.
+- **Home screen:** your player ID on top (or play as a guest), then Create a room and Join a room side by side; you pick your franchise inside the room. If one of your groups has a room going, or the room you left is still running, a banner offers to join it. Below that, a Groups card (start or join the group's room, members, add a friend, join code) and a Stats card: You, Groups (season table, all-time table and past seasons; tap anyone) and Find a player by ID.
 - **In a room:** 📊 shows your stats, everyone in the room and your groups' leaderboards. The top bar has sound on/off, 📊 and ☰. ☰ has the player list, invite link and Exit room (your seat and team stay yours; if you're on voice you stay on it, with a small voice bar and a Back to room button on the home screen). The host also gets **Restart game** (back to the lobby with the same teams, full purses and empty squads; that attempt doesn't count) and **End room** (closes it for everyone). A host can also end a room they left from the home screen banner.
 - **Profile and groups:** your profile shows games by day with Round 1 and final points, the mission you had and whether you completed it, and guessing-game points. In a room, tap 📊 next to anyone in the 👥 list to see their stats. Make a group for your crew (join code, or add friends by player ID), start a room for the group with one tap so everyone sees it on their home screen, and get a leaderboard of titles, points, average finish, missions and guessing points across every game each member plays.
 
@@ -163,6 +163,15 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 Every human owner gets one random mission per game from a pool of 28 (buy 2 uncapped players under ₹50 L each, sign a keeper for ₹10 Cr+, win a player in the last 2 seconds...), checked automatically from what they buy. The auction opens with a 10-second "First player in..." card showing your mission, so nobody misses the first bid (the host can tap Start now). After that it sits in a 🤫 strip above the bid bar: tap to peek for a few seconds. Missions are revealed at the end, and a completed one adds +2 to the room table.
 
+## Group seasons
+
+Every 10 games a group plays make a season, and season 2 starts by itself after game 10. A game counts for the group when it's played in the group's room (games from before seasons existed count if two or more members played them together).
+
+- **Season points per game:** 1st 10, 2nd 6, 3rd 4, 4th 3, 5th 2, everyone else 1. Every game counts. Ties go to most wins, then most top-3 finishes.
+- **Where it shows:** a "Season 1, game 7 of 10" chip in the group room's lobby (gold for the final game), a season strip under the points table on every game's final results, a line on the home Groups card, and the full season table (plus the all-time table and past seasons) in Stats, Groups.
+- **Season wrapped:** after game 10 the results show "That's season 1 done" with a Watch season wrapped button. It's a set of slides you tap through: the season in numbers, your own season, then the awards one by one (Ever-present, Biggest buy, Orange Cap for the best squads by total judge score, Steal of the season, Mission master, Purple Cap for the most guessing points, Runner-up) and the champion last, ending on all the awards with a Share image button. It stays under Past seasons.
+- **Highlights:** every game's final results show three cards: the biggest bidding war, the steal of the night (the cheapest of the judge's best-buy picks) and the worst overpay (the priciest of its worst-buy picks).
+
 ## Computer owners (bots)
 
 **Small rooms always get one:** if 4 or fewer people own teams and there's no bot when the host starts the auction, one joins automatically to keep prices honest. With 5 to 9 human teams, everyone gets a 15-second vote before the first player ("Add a computer owner?"); majority wins, a tie means no bot, and the host can close the vote early. A full 10-team room skips it, and so does any room where the host already added a bot.
@@ -190,10 +199,12 @@ src/game/judge.js      Copy/paste judge prompt + reply parser, built-in scorer
 src/game/quiz.js       Guessing game questions and scoring
 src/data/players.js    Player pool
 src/data/styles.js     Batting hand, bowling style and the one-line description
+src/game/seasons.js    Group seasons: table, awards, the wrapped slides' data
 public/                Vanilla JS client (no build step)
 test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
 test/judge.test.js     Prompt, reply parser, gap points, guessing game
 test/desc.test.js      Every player has a description line, and it reaches the judge prompt
+test/seasons.test.js   Seasons of 10, points, awards, old games included, highlights
 test/bots.test.js      1 human + 3 bots, full quick auction
 test/autobot.test.js   automatic bot for small rooms, bot vote, skip-set vote
 test/persist.test.js   restart mid-auction and come back; player IDs, PINs and history
