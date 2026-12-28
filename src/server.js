@@ -13,6 +13,7 @@ const BANTER = ['Paisa barbaad 💸', 'Steal deal! 🤑', 'Overpaid much? 😂',
 const { LineupError } = require('./game/lineup');
 const { buildPrompt, parseReply, heuristicJudge } = require('./game/judge');
 const seasons = require('./game/seasons');
+const crests = require('./game/crests');
 
 const PORT = Number(process.env.PORT) || 3000;
 // ---------- WebRTC ICE servers for voice chat ----------
@@ -126,7 +127,7 @@ function wire(room) {
 async function loadSeasons(code) {
   const d = await store.groupSeasonData(code);
   if (!d) return null;
-  return { group: d.group, seasons: seasons.buildSeasons({ code, roomCode: d.group.room_code, members: d.members, rows: d.rows, summaries: d.summaries }) };
+  return { group: d.group, members: d.members, seasons: seasons.buildSeasons({ code, roomCode: d.group.room_code, members: d.members, rows: d.rows, summaries: d.summaries }) };
 }
 // One line per group in the logs at startup: where each group's season stands
 async function logSeasons() {
@@ -154,6 +155,8 @@ async function refreshSeason(room) {
     const x = await loadSeasons(room.groupCode);
     if (!x) return;
     const latest = x.seasons.filter((s) => s.games).slice(-1)[0] || x.seasons[x.seasons.length - 1];
+    const picks = await store.groupCrests(room.groupCode);
+    room.crests = Object.fromEntries(picks.map((p) => [p.uid, p.crest]));
     room.season = {
       code: room.groupCode, name: x.group.name, no: latest.no, games: latest.games, of: latest.of,
       complete: latest.complete, champion: latest.awards.champion?.name || null, rows: latest.rows,
@@ -370,6 +373,12 @@ io.on('connection', (socket) => {
       try {
         const x = await loadSeasons(g.code);
         g.season = x ? seasons.seasonView(x.seasons, uid) : null;
+        const live = x ? x.seasons[x.seasons.length - 1].no : 1;
+        const picks = await store.groupCrests(g.code);
+        const handleOf = new Map((x?.members || []).map((m) => [m.uid, m.handle]));
+        g.crests = Object.fromEntries(picks.filter((p) => handleOf.has(p.uid)).map((p) => [handleOf.get(p.uid), p.crest]));
+        g.myCrest = crests.crestState(picks.find((p) => p.uid === uid), live);
+        g.liveSeason = live;
       } catch (e) {
         console.error('season view failed', g.code, e.message);
         g.season = null;
@@ -418,7 +427,8 @@ io.on('connection', (socket) => {
     const x = await loadSeasons(code);
     const s = x?.seasons.find((v) => v.no === Number(season));
     if (!s || !s.games) throw new GameError('That season has no games yet.');
-    return { group: { code, name: x.group.name }, wrapped: seasons.wrappedFor(s, me.uid) };
+    const picks = await store.groupCrests(code);
+    return { group: { code, name: x.group.name }, wrapped: seasons.wrappedFor(s, me.uid, Object.fromEntries(picks.map((p) => [p.uid, p.crest]))) };
   });
   // Someone's stats card, tapped from the room's player list
   handle('profile:peek', async ({ targetUserId }) => {
@@ -490,6 +500,21 @@ io.on('connection', (socket) => {
     const g = await store.group(code);
     if (g?.room_code && rooms.has(g.room_code)) refreshSeason(rooms.get(g.room_code));
     return { handle: who.handle };
+  });
+  // Pick your crest for a group. Locked until the season it was picked in ends.
+  handle('group:crest', async ({ userId: uid, code, crest }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    if (!(await store.inGroup(code, me.uid))) throw new GameError('You are not in that group.');
+    const x = await loadSeasons(code);
+    const live = x ? x.seasons[x.seasons.length - 1].no : 1;
+    const picks = await store.groupCrests(code);
+    const chk = crests.checkPick({ picks, uid: me.uid, crest: String(crest || ''), liveSeason: live });
+    if (chk.error) throw new GameError(chk.error);
+    await store.setCrest(code, me.uid, crest, live);
+    const g = await store.group(code);
+    if (g?.room_code && rooms.has(g.room_code)) refreshSeason(rooms.get(g.room_code));
+    return { crest, until: live };
   });
   handle('group:leave', async ({ userId: uid, code }) => {
     const me = await needProfile(uid);

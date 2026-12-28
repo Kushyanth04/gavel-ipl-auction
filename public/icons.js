@@ -58,6 +58,25 @@
     '🏅': 'medal', '⚔️': 'rivals', '⚔': 'rivals', '🌴': 'pitch', '🙈': 'hidden', '☐': 'box', '☑': 'boxOn', '🏴': 'flag',
     '🎉': 'sparkle', '🧮': 'balance', '🔄': 'loop',
   };
+  // Group crests (original designs): [name, field colour, ink colour, mark]
+  const CRESTS = {
+    yorker: ['Yorker', '#1F6F4A', '#FFB627', '<path d="M54 78V44M62 78V44M70 78V44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/><path d="M52 40h20" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="40" cy="74" r="7" fill="currentColor"/><path d="M18 58 L32 70" stroke="currentColor" stroke-width="4" stroke-linecap="round" opacity=".5"/><path d="M20 66 L30 72" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".35"/>'],
+    stumps: ['Stumps', '#7A2333', '#F3E9D2', '<path d="M38 76V40M50 76V40M62 76V40" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M36 36h12M52 36h12" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>'],
+    seam: ['Seam', '#B5261E', '#FFF4E0', '<circle cx="50" cy="56" r="20" fill="none" stroke="currentColor" stroke-width="5"/><path d="M42 38c6 10 6 26 0 36M58 38c-6 10-6 26 0 36" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="3 3"/>'],
+    googly: ['Googly', '#3B2A78', '#C9B8FF', '<circle cx="52" cy="58" r="11" fill="currentColor"/><path d="M28 60a24 24 0 1 1 30 23" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/><path d="M53 79l6 4-1 7" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>'],
+    helmet: ['Helmet', '#123A5C', '#8FD3FF', '<path d="M30 60a20 20 0 0 1 40 0v4H30z" fill="currentColor"/><path d="M33 66h34M36 66v10M44 66v12M52 66v12M60 66v10M34 72h32" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>'],
+    gloves: ['Gloves', '#0E5A55', '#9EF0D8', '<path d="M38 80V64l-5-8a3 3 0 0 1 5-3l4 5V42a3 3 0 0 1 6 0v12V38a3 3 0 0 1 6 0v16V41a3 3 0 0 1 6 0v22a14 14 0 0 1-14 17z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>'],
+    willow: ['Willow', '#5B3A1E', '#F2C97D', '<path d="M41 70 L62 34a5 5 0 0 1 8 5 L49 75z" fill="currentColor"/><path d="M44 72 L34 86" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>'],
+    sixer: ['Sixer', '#0B3D2E', '#7EE2AA', '<path d="M26 74a24 24 0 0 1 48 0" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="5 4"/><text x="50" y="66" text-anchor="middle" font-family="Big Shoulders Display" font-weight="800" font-size="34" fill="currentColor">6</text><circle cx="68" cy="38" r="5" fill="currentColor"/>'],
+    century: ['Century', '#1C1C1C', '#FFB627', '<text x="50" y="66" text-anchor="middle" font-family="Big Shoulders Display" font-weight="800" font-size="30" fill="currentColor">100</text><path d="M32 74h36" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><path d="M50 30v8M42 34l3 5M58 34l-3 5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'],
+    duck: ['Duck', '#2D4A1F', '#FFE07A', '<path d="M34 64c0-10 8-16 16-16 3-8 14-8 15 0 1 5-2 8-6 9 6 3 9 8 8 14H40c-4 0-6-3-6-7z" fill="currentColor"/><circle cx="58" cy="44" r="2" fill="#2D4A1F"/><path d="M65 46l7 1-6 3" fill="currentColor"/><text x="50" y="88" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="9" fill="currentColor" opacity=".8">0</text>'],
+  };
+  const SHIELD = 'M50 6 L86 18 V48 C86 72 70 88 50 96 C30 88 14 72 14 48 V18 Z';
+  function crest(id, size = 20) {
+    const c = CRESTS[id];
+    if (!c) return '';
+    return `<svg class="crest" viewBox="0 0 100 100" width="${size}" height="${size}" style="color:${c[2]}" role="img" aria-label="${c[0]} crest"><path d="${SHIELD}" fill="${c[1]}"/><path d="${SHIELD}" fill="none" stroke="${c[2]}" stroke-opacity=".35" stroke-width="2"/>${c[3]}</svg>`;
+  }
   function svg(name, size) {
     const body = P[name];
     if (!body) return '';
@@ -98,5 +117,5 @@
     }
   }
   const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  window.GavelIcons = { svg, fromEmoji, iconize, names: Object.keys(P) };
+  window.GavelIcons = { svg, fromEmoji, iconize, names: Object.keys(P), crest, crestIds: Object.keys(CRESTS), crestName: (id) => CRESTS[id]?.[0] || '' };
 })();

@@ -97,5 +97,18 @@ assert(h.steal.player === 'Abishek Porel' && h.steal.price === 30 && h.steal.own
 assert(h.overpay.player === 'Venkatesh Iyer' && h.overpay.price === 1600, 'worst overpay (surname match works too)');
 const sum = room.gameSummary();
 assert(sum.spend === 1850 + 30 + 1600 + 900 && sum.sold === 4 && sum.wars === 2, 'game summary totals');
+// crests: unique while any are free, locked until the season they were picked in ends
+const C = require('../src/game/crests');
+const picks = [{ uid: 'a', crest: 'yorker', season: 1 }, { uid: 'b', crest: 'seam', season: 1 }];
+assert(C.checkPick({ picks, uid: 'c', crest: 'yorker', liveSeason: 1 }).error.includes('taken'), 'taken crest refused');
+assert(C.checkPick({ picks, uid: 'c', crest: 'duck', liveSeason: 1 }).ok, 'free crest ok');
+assert(C.checkPick({ picks, uid: 'a', crest: 'duck', liveSeason: 1 }).error.includes('locked until season 1'), 'locked during its season');
+assert(C.checkPick({ picks, uid: 'a', crest: 'duck', liveSeason: 2 }).ok, 'free to change once the season ends');
+assert(C.checkPick({ picks, uid: 'a', crest: 'nope', liveSeason: 2 }).error, 'unknown crest refused');
+const full = C.CRESTS.map((c, i) => ({ uid: 'm' + i, crest: c, season: 1 }));
+assert(C.checkPick({ picks: full, uid: 'new', crest: 'yorker', liveSeason: 1 }).ok, 'all 10 taken: sharing allowed');
+assert(C.crestState({ crest: 'seam', season: 1 }, 1).locked && !C.crestState({ crest: 'seam', season: 1 }, 2).locked, 'crest state');
+const wr = S.wrappedFor(s1, 'u1', { u1: 'duck', u2: 'seam' });
+assert(wr.me.crest === 'duck' && wr.crests.Ravi === 'seam' && wr.table.find((r) => r.name === 'Ravi').crest === 'seam', 'crests in wrapped');
 console.log('SEASONS OK');
 process.exit(0);

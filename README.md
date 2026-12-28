@@ -165,6 +165,8 @@ Every human owner gets one random mission per game from a pool of 28 (buy 2 unca
 
 **Removing members:** whoever made a group sees a ✕ on every other member's chip in the Groups card. Removing someone takes them out of the group's season and all-time tables (their games stay in their own history; everyone else keeps the points from where they finished). If the creator leaves, the member who joined first takes over. A removed player can rejoin with the group code.
 
+**Crests:** each member picks one of 10 original crests per group (Yorker, Stumps, Seam, Googly, Helmet, Gloves, Willow, Sixer, Century, Duck) from the Groups card. A pick is locked until that group's current season ends, then you can pick again. Crests are unique in a group while any are free; once all 10 are taken, later members can share. Your crest shows next to your name in the group tables, the season strip, the group room's player lists and season wrapped. Leaving or being removed frees your crest.
+
 ## Group seasons
 
 Every 10 games a group plays make a season, and season 2 starts by itself after game 10. A game counts for the group when it's played in the group's room (games from before seasons existed count if two or more members played them together).
@@ -203,6 +205,7 @@ src/game/quiz.js       Guessing game questions and scoring
 src/data/players.js    Player pool
 src/data/styles.js     Batting hand, bowling style and the one-line description
 src/game/seasons.js    Group seasons: table, awards, the wrapped slides' data
+src/game/crests.js     Group crests: the 10 crests, pick-and-lock rules
 public/                Vanilla JS client (no build step)
 test/sim.js            3-bot end-to-end simulation (auction, trades, mini auction, restart, voice signalling)
 test/judge.test.js     Prompt, reply parser, gap points, guessing game

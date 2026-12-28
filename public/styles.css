@@ -989,3 +989,20 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .champ-strip.won { border-color: rgba(255,182,39,.45); background: rgba(255,182,39,.08); }
 .champ-strip.won b { color: var(--amber); }
 .champ-strip .cs-note { width: 100%; text-align: right; font-size: 12px; color: var(--muted); margin-top: -4px; }
+
+/* ---------- group crests ---------- */
+.crest { display: inline-block; flex: none; vertical-align: middle; }
+.wc { display: inline-flex; align-items: center; gap: 6px; }
+.crest-line { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; margin: 0 0 10px; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(238,240,230,.03); color: var(--text); font-family: inherit; }
+button.crest-line { cursor: pointer; }
+.crest-line > span:last-child { display: flex; flex-direction: column; gap: 1px; font-size: 14px; }
+.crest-line.pick { border-style: dashed; border-color: rgba(255,182,39,.45); }
+.crest-line.pick b { color: var(--amber); }
+.cl-empty { width: 34px; height: 34px; flex: none; clip-path: path('M17 2 L30 6 V16.5 C30 24.5 24.5 30 17 32.5 C9.5 30 4 24.5 4 16.5 V6 Z'); background: rgba(255,182,39,.18); }
+.crest-modal { max-width: 420px; }
+.crest-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; }
+.crest-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border-radius: 10px; border: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer; }
+.crest-opt.sel { border-color: var(--amber); color: var(--text); background: rgba(255,182,39,.08); }
+.crest-opt.off { opacity: .3; cursor: not-allowed; }
+.wr-crest { margin-bottom: 10px; }
+.wr-mid.center .wr-crest { margin: 8px auto 0; }

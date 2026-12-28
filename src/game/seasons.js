@@ -157,16 +157,18 @@ function seasonView(seasons, uid) {
 }
 
 // Everything the season wrapped slides need, personalised for the player watching
-function wrappedFor(season, uid) {
+function wrappedFor(season, uid, crestByUid = {}) {
   if (!season) return null;
   const i = season.rows.findIndex((r) => r.uid === uid);
   const r = season.rows[i];
   const fav = r ? Object.entries(r.teams).sort((a, b) => b[1] - a[1])[0] : null;
+  // crests by display name, for the award slides (names come from the same rows)
+  const crestByName = Object.fromEntries(season.rows.filter((x) => crestByUid[x.uid]).map((x) => [x.name, crestByUid[x.uid]]));
   return {
-    no: season.no, games: season.games, complete: season.complete, stats: season.stats, awards: season.awards,
-    table: season.rows.map((x) => publicRow(x, uid)),
+    no: season.no, games: season.games, complete: season.complete, stats: season.stats, awards: season.awards, crests: crestByName,
+    table: season.rows.map((x) => ({ ...publicRow(x, uid), crest: crestByUid[x.uid] || null })),
     me: r ? {
-      name: r.name, rank: i + 1, of: season.rows.length, played: r.played, wins: r.wins, top3: r.top3, points: r.points,
+      name: r.name, crest: crestByUid[r.uid] || null, rank: i + 1, of: season.rows.length, played: r.played, wins: r.wins, top3: r.top3, points: r.points,
       best: r.best, favTeam: fav ? { team: fav[0], times: fav[1] } : null, biggest: r.biggest,
     } : null,
   };

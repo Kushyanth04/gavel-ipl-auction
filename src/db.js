@@ -99,6 +99,15 @@ const SCHEMA = [
     PRIMARY KEY (room_code, game_no)
   )`,
   `CREATE INDEX IF NOT EXISTS game_summaries_group ON game_summaries (group_code)`,
+  // Each member's crest in a group, and the group season it was picked in (locked until it ends)
+  `CREATE TABLE IF NOT EXISTS group_crests (
+    code TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    crest TEXT NOT NULL,
+    season INTEGER NOT NULL,
+    picked_at INTEGER NOT NULL,
+    PRIMARY KEY (code, uid)
+  )`,
 ];
 // columns added after the first release (ALTER fails harmlessly once they exist)
 const ADDED_COLUMNS = [
@@ -320,6 +329,7 @@ module.exports = {
   },
   async leaveGroup(code, uid) {
     await client.execute({ sql: 'DELETE FROM group_members WHERE code = ? AND uid = ?', args: [code, uid] });
+    await client.execute({ sql: 'DELETE FROM group_crests WHERE code = ? AND uid = ?', args: [code, uid] });
     // an empty group goes away
     const left = await this.groupSize(code);
     if (!left) await client.execute({ sql: 'DELETE FROM friend_groups WHERE code = ?', args: [code] });
@@ -342,6 +352,22 @@ module.exports = {
   },
   async removeFromGroup(code, uid) {
     await client.execute({ sql: 'DELETE FROM group_members WHERE code = ? AND uid = ?', args: [code, uid] });
+    await client.execute({ sql: 'DELETE FROM group_crests WHERE code = ? AND uid = ?', args: [code, uid] });
+  },
+  // crest picks of the group's current members
+  async groupCrests(code) {
+    const r = await client.execute({
+      sql: 'SELECT c.uid, c.crest, c.season FROM group_crests c JOIN group_members m ON m.code = c.code AND m.uid = c.uid WHERE c.code = ?',
+      args: [code],
+    });
+    return r.rows.map((x) => ({ ...x }));
+  },
+  async setCrest(code, uid, crest, season) {
+    await client.execute({
+      sql: `INSERT INTO group_crests (code,uid,crest,season,picked_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(code,uid) DO UPDATE SET crest=excluded.crest, season=excluded.season, picked_at=excluded.picked_at`,
+      args: [code, uid, crest, season, Date.now()],
+    });
   },
   async setGroupRoom(code, roomCode) {
     await client.execute({ sql: 'UPDATE friend_groups SET room_code = ? WHERE code = ?', args: [roomCode, code] });

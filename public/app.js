@@ -399,7 +399,7 @@
         ${S.me.isHost ? `<div class="menu-row">${S.status === 'auction' ? '<button class="btn sm" id="pplBotSeat">🤖 Add a bot seat</button>' : ''}${S.status !== 'lobby' ? '<button class="btn sm" id="pplRestart">🔁 Restart game</button>' : ''}<button class="btn sm red" id="pplEnd">⛔ End room</button></div>` : ''}
         <h4 class="menu-sub">Players</h4>
         <div style="margin:12px 0">${S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
-          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${esc(m.name)}</b>${m.isHost ? ' <span class="host-chip">🔨 Host</span>' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
+          ${m.team ? teamBadge(m.team) : '<span class="chip">Watching</span>'}<div class="grow"><b>${withCrest(S.crests?.[m.userId], esc(m.name))}</b>${m.isHost ? ' <span class="host-chip">🔨 Host</span>' : ''}${m.userId === S.me.userId ? ' <span class="muted small">(you)</span>' : ''}</div>
           ${m.bot ? '' : `<button class="btn sm ghost" data-peek="${esc(m.userId)}" title="Stats">📊</button>`}
           ${S.me.isHost && !m.isHost && m.online && !m.bot ? `<button class="btn sm" data-mkhost="${esc(m.userId)}">Make host</button>` : ''}</div>`).join('')}</div>
         ${canClaim ? `<p class="small muted">The host has been offline for a while.</p><button class="btn gold block" id="pplClaim">🔨 Take over as host</button>` : ''}
@@ -862,10 +862,11 @@
     const card = (g) => `<div class="grp">
       <div class="grp-head"><b>${esc(g.name)}</b><span class="small muted">${g.live ? '<span class="live-dot"></span> playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></div>
       ${groupSeasonLine(g)}
+      ${crestLine(g)}
       <button class="btn ${g.live ? 'gold' : 'green'} block big" data-groom="${g.code}">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for the group'}</button>
       <div class="grp-members">${g.members.map((m) => g.owner && !m.me
-        ? `<span class="mchip"><button class="chip" data-who="${esc(m.handle)}">${esc(m.handle)}</button><button class="chip-x" data-gremove="${g.code}:${esc(m.handle)}" aria-label="Remove ${esc(m.handle)} from the group">✕</button></span>`
-        : `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${esc(m.handle)}</button>`).join('')}</div>
+        ? `<span class="mchip"><button class="chip" data-who="${esc(m.handle)}">${withCrest(g.crests?.[m.handle], esc(m.handle), 16)}</button><button class="chip-x" data-gremove="${g.code}:${esc(m.handle)}" aria-label="Remove ${esc(m.handle)} from the group">✕</button></span>`
+        : `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${withCrest(g.crests?.[m.handle], esc(m.handle), 16)}</button>`).join('')}</div>
       ${g.owner && g.members.length > 1 ? '<p class="small muted" style="margin:-4px 0 10px">You made this group, so you can remove members with ✕.</p>' : ''}
       <div class="pf-form gform"><input data-addid maxlength="16" placeholder="Add a friend by player ID" autocapitalize="none" aria-label="Friend's player ID" /><button class="btn" data-add="${g.code}">Add</button></div>
       <div class="grp-foot"><span class="small muted">Join code <b class="gcode">${g.code}</b></span><button class="btn sm ghost" data-gcopy="${g.code}">Copy</button><span class="spacer"></span><button class="btn sm ghost" data-gleave="${g.code}">Leave</button></div>
@@ -919,6 +920,8 @@
     }
     const cp = e.target.closest('[data-gcopy]');
     if (cp) { try { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Code copied', true); } catch { toast(cp.dataset.gcopy); } return; }
+    const cpk = e.target.closest('[data-crestpick]');
+    if (cpk) return openCrestPicker(cpk.dataset.crestpick);
     const rm = e.target.closest('[data-gremove]');
     if (rm) {
       const [code, handle] = rm.dataset.gremove.split(':');
@@ -1055,7 +1058,7 @@
     }).join('');
     const hist = S.history?.length ? `<div class="small muted" style="margin-top:10px">Game #${S.gameNo} · Past winners: ${S.history.map((h) => `#${h.gameNo} ${h.winner}`).join(', ')}</div>` : '';
     $('#members').innerHTML = hist + S.members.map((m) => `<div class="member"><span class="dot ${m.online ? 'on' : ''}"></span>
-      <b class="grow">${esc(m.name)}${m.userId === userId ? ' <span class="muted small">(you)</span>' : ''}</b>
+      <b class="grow">${withCrest(S.crests?.[m.userId], esc(m.name))}${m.userId === userId ? ' <span class="muted small">(you)</span>' : ''}</b>
       ${m.isHost ? '<span class="host-chip">🔨 Host</span>' : ''}${m.team ? teamBadge(m.team) : '<span class="chip">Spectator</span>'}
       ${m.bot && S.me.isHost ? `<button class="btn sm ghost" data-rmbot="${m.team}" aria-label="Remove bot">✕</button>` : ''}</div>`).join('');
     const nBots = S.members.filter((m) => m.bot).length;
@@ -3053,6 +3056,48 @@
     toast('Team card saved');
   }
 
+  // ---------- group crests ----------
+  const crestSvg = (id, size = 18) => (id && window.GavelIcons?.crest ? GavelIcons.crest(id, size) : '');
+  const withCrest = (id, label, size = 18) => (id ? `<span class="wc">${crestSvg(id, size)}${label}</span>` : label);
+  // Groups card: your crest for this group, or a prompt to pick one
+  function crestLine(g) {
+    const c = g.myCrest || {};
+    if (!c.crest) return `<button class="crest-line pick" data-crestpick="${g.code}"><span class="cl-empty"></span><span><b>Pick your crest</b><span class="small muted">It locks until season ${g.liveSeason || 1} ends.</span></span></button>`;
+    const name = GavelIcons.crestName(c.crest);
+    return c.locked
+      ? `<div class="crest-line">${crestSvg(c.crest, 34)}<span><b>${esc(name)}</b><span class="small muted">Your crest. Locked until season ${c.until} ends.</span></span></div>`
+      : `<button class="crest-line" data-crestpick="${g.code}">${crestSvg(c.crest, 34)}<span><b>${esc(name)}</b><span class="small muted">Season ${c.until ?? ''} is over, so you can change it. Tap to pick again.</span></span></button>`;
+  }
+  async function openCrestPicker(code) {
+    const g = (ui.profile?.groups || []).find((x) => x.code === code);
+    if (!g) return;
+    const mine = g.myCrest?.crest;
+    const taken = new Set(Object.entries(g.crests || {}).filter(([h]) => h !== ui.profile.profile?.handle).map(([, c]) => c));
+    const allTaken = GavelIcons.crestIds.every((c) => taken.has(c));
+    const root = $('#modal-root');
+    let sel = null;
+    const draw = () => {
+      root.innerHTML = `<div class="modal-back"><div class="modal card crest-modal"><h3>Pick your crest</h3>
+        <p class="muted small">For ${esc(g.name)}. Once you pick, it's locked until season ${g.liveSeason} ends.${allTaken ? ' All 10 are taken, so you can share one.' : ' Faded crests are taken in this group.'}</p>
+        <div class="crest-grid">${GavelIcons.crestIds.map((id) => {
+          const off = (taken.has(id) && !allTaken) || id === mine;
+          return `<button class="crest-opt ${sel === id ? 'sel' : ''} ${off ? 'off' : ''}" ${off ? 'disabled' : ''} data-crest="${id}">${crestSvg(id, 52)}<span>${GavelIcons.crestName(id)}</span></button>`;
+        }).join('')}</div>
+        <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" data-x>Cancel</button><button class="btn gold" data-lock ${sel ? '' : 'disabled'}>${sel ? `Lock in ${GavelIcons.crestName(sel)}` : 'Lock it in'}</button></div></div></div>`;
+    };
+    draw();
+    root.onclick = async (e) => {
+      const opt = e.target.closest('[data-crest]');
+      if (opt && !opt.disabled) { sel = opt.dataset.crest; return draw(); }
+      if (e.target.closest('[data-lock]') && sel) {
+        const r = await call('group:crest', { userId, code, crest: sel });
+        if (r.ok) { root.innerHTML = ''; root.onclick = null; toast(`${GavelIcons.crestName(sel)} is your crest until season ${r.until} ends.`, true); loadProfile(); }
+        return;
+      }
+      if (e.target.closest('[data-x]') || e.target.classList.contains('modal-back')) { root.innerHTML = ''; root.onclick = null; }
+    };
+  }
+
   // ---------- group seasons: 10 games each ----------
   const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
   const moveTxt = (m) => (m > 0 ? `<span class="mv up">up ${m}</span>` : m < 0 ? `<span class="mv down">down ${-m}</span>` : '');
@@ -3096,7 +3141,7 @@
     const left = s.of - s.games;
     return `<div class="card season-strip"><div class="ss-h"><b>Season ${s.no}</b><span class="small muted">game ${s.games} of ${s.of}</span></div>
       <div class="sprog"><i style="width:${(s.games / s.of) * 100}%"></i></div>
-      <table class="smini">${rows.map((r) => `<tr class="${r.me ? 'me' : ''}"><td>${r.rank} ${esc(r.name)} ${moveTxt(r.move)}</td><td>${r.points}</td></tr>`).join('')}</table>
+      <table class="smini">${rows.map((r) => `<tr class="${r.me ? 'me' : ''}"><td>${r.rank} ${withCrest(r.crest, esc(r.name))} ${moveTxt(r.move)}</td><td>${r.points}</td></tr>`).join('')}</table>
       <div class="small muted">${left} game${left === 1 ? '' : 's'} left. Full table in Stats, Groups.</div></div>`;
   }
   function refreshSeasonBox() {
@@ -3141,12 +3186,12 @@
     const won = sv?.seasonsWon || {};
     const members = [...g.members].sort((a, b) => (won[b.handle] || 0) - (won[a.handle] || 0) || b.wins - a.wins || b.points - a.points || b.games - a.games);
     const allTime = `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Seasons won">🏆</th><th title="Games won">👑</th><th title="Games">G</th><th title="Points">Pts</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
-      <tbody>${members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${won[m.handle] || 0}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>
+      <tbody>${members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${withCrest(g.crests?.[m.handle], esc(m.handle))}</td><td>${won[m.handle] || 0}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>
       <p class="small muted" style="margin-top:8px">All games, in any room. 🏆 seasons won, 👑 games won, G games, 🎯 missions, 🔮 guessing points.</p>`;
     if (!sv) return `<h3 class="pf-sub">${esc(g.name)}</h3>${allTime}`;
     const c = sv.current;
     const rowsTable = (rows, champ) => `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Games played">G</th><th title="Games won">👑</th><th title="Top-3 finishes">Top 3</th><th title="Missions done">🎯</th><th title="Guessing points">🔮</th><th title="Season points">Pts</th></tr></thead>
-      <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${champ && i === 0 ? '🏆' : i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td>${r.missionsDone ?? 0}/${r.missions ?? 0}</td><td>${r.guessing ?? 0}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`;
+      <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${champ && i === 0 ? '🏆' : i + 1}</td><td class="gname">${withCrest(g.crests?.[r.handle], esc(r.handle))}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td>${r.missionsDone ?? 0}/${r.missions ?? 0}</td><td>${r.guessing ?? 0}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`;
     const rules = `<div class="season-note"><b>How season points work</b>
       <p>After each game's final verdict you get points for where you finished in that game's points table: 1st gets 10, 2nd gets 9, last gets 1, and the places in between are spread from 7 down to 1. So the gaps are wider in smaller games.</p>
       <p class="sn-eg">10 teams: 10, 9, 7, 6, 5, 4, 3, 2, 1, 1<br>6 teams: 10, 9, 7, 5, 3, 1<br>4 teams: 10, 9, 7, 1</p>
@@ -3182,7 +3227,7 @@
       if (m.best) lines.push(`Best night: <b>game ${m.best.game}</b>, ${Math.round(m.best.points)} points.`);
       if (m.favTeam) lines.push(`You picked <b>${esc(m.favTeam.team)}</b> ${m.favTeam.times} time${m.favTeam.times === 1 ? '' : 's'}.`);
       if (m.biggest) lines.push(`Biggest buy: <b>${esc(m.biggest.text || fmt(m.biggest.price))}</b>.`);
-      slides.push({ bg: 'linear-gradient(160deg,#2B1E57,#0F2B22)', html: `<div class="wr-k">Your season, ${esc(m.name)}</div><div class="wr-huge" style="font-size:clamp(56px,19vw,80px)">You finished<br><span style="color:var(--os)">${ordinal(m.rank)}</span></div><p class="wr-p">${lines.join('<br>')}</p>` });
+      slides.push({ bg: 'linear-gradient(160deg,#2B1E57,#0F2B22)', html: `${m.crest ? `<div class="wr-crest">${crestSvg(m.crest, 64)}</div>` : ''}<div class="wr-k">Your season, ${esc(m.name)}</div><div class="wr-huge" style="font-size:clamp(56px,19vw,80px)">You finished<br><span style="color:var(--os)">${ordinal(m.rank)}</span></div><p class="wr-p">${lines.join('<br>')}</p>` });
     }
     const award = (o) => slides.push({ bg: o.bg || 'var(--field)', dark: o.dark, html: `<div class="wr-k">${o.ic} ${o.k}</div><div class="wr-huge" style="font-size:${o.size || 'clamp(64px,22vw,96px)'};${o.color ? `color:${o.color}` : ''}">${o.big}</div><p class="wr-p">${o.p}</p>` });
     if (a.everPresent?.length) award({ ic: '🎮', k: 'Ever-present', big: a.everPresent.map(esc).join('<br>'), size: a.everPresent.length > 2 ? 'clamp(40px,12vw,56px)' : undefined, p: `Played all ${w.games} games.` });
@@ -3192,8 +3237,8 @@
     if (a.missionMaster) award({ ic: '🎯', k: 'Mission master', big: esc(a.missionMaster.name), p: `${a.missionMaster.done} of ${a.missionMaster.of} secret missions done.` });
     if (a.purpleCap) award({ ic: '<span class="cap-ic"></span>', k: 'Purple Cap', big: esc(a.purpleCap.name), bg: 'linear-gradient(160deg,#3B2A78,#1C1440)', p: `Most guessing points: <b>${a.purpleCap.points}</b>. The best at calling how the judge would see it.` });
     if (a.runnerUp) award({ ic: '🏅', k: 'Runner-up', big: esc(a.runnerUp.name), p: `${a.runnerUp.points} points. So close.` });
-    if (a.champion) slides.push({ bg: '#FFB627', dark: true, center: true, html: `<div class="wr-crown">🏆</div><div class="wr-k" style="justify-content:center">Season ${w.no} champion</div><div class="wr-huge" style="font-size:clamp(84px,30vw,130px)">${esc(a.champion.name)}</div><p class="wr-p">${a.champion.points} points. ${a.champion.wins} win${a.champion.wins === 1 ? '' : 's'}.${a.champion.by ? ` Finished on top by ${a.champion.by}.` : ''}</p>` });
-    const sumRow = (ic, k, v, cls = '') => (v ? `<div class="wr-r"><span class="${cls}">${ic} ${k}</span><b>${esc(v)}</b></div>` : '');
+    if (a.champion) slides.push({ bg: '#FFB627', dark: true, center: true, html: `<div class="wr-crown">🏆</div><div class="wr-k" style="justify-content:center">Season ${w.no} champion</div>${w.crests?.[a.champion.name] ? `<div class="wr-crest">${crestSvg(w.crests[a.champion.name], 72)}</div>` : ''}<div class="wr-huge" style="font-size:clamp(84px,30vw,130px)">${esc(a.champion.name)}</div><p class="wr-p">${a.champion.points} points. ${a.champion.wins} win${a.champion.wins === 1 ? '' : 's'}.${a.champion.by ? ` Finished on top by ${a.champion.by}.` : ''}</p>` });
+    const sumRow = (ic, k, v, cls = '') => (v ? `<div class="wr-r"><span class="${cls}">${ic} ${k}</span><b>${w.crests?.[v] ? withCrest(w.crests[v], esc(v)) : esc(v)}</b></div>` : '');
     slides.push({ bg: 'var(--field)', top: true, html: `<div class="wr-huge" style="font-size:46px;margin:6px 0 10px">Season ${w.no} awards</div><div class="wr-sum">
       ${sumRow('🏆', 'Champion', a.champion?.name)}${sumRow('🏅', 'Runner-up', a.runnerUp?.name)}${sumRow('<span class="cap-ic"></span>', 'Orange Cap', a.orangeCap?.name, 'cap-o')}${sumRow('<span class="cap-ic"></span>', 'Purple Cap', a.purpleCap?.name, 'cap-p')}
       ${sumRow('🎯', 'Mission master', a.missionMaster?.name)}${sumRow('✨', 'Steal of the season', a.steal?.name)}${sumRow('🔨', 'Biggest buy', a.biggestBuy?.name)}${sumRow('🎮', 'Ever-present', a.everPresent?.join(', '))}</div>

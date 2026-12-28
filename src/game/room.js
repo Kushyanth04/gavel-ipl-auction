@@ -1615,7 +1615,7 @@ class Room {
   seasonFor(uid) {
     const s = this.season;
     if (!s) return null;
-    const rows = s.rows.map((r, i) => ({ name: r.name, points: r.points, move: r.move ?? null, me: r.uid === uid, rank: i + 1 }));
+    const rows = s.rows.map((r, i) => ({ name: r.name, points: r.points, move: r.move ?? null, me: r.uid === uid, rank: i + 1, crest: this.crests?.[r.uid] || null }));
     const me = rows.find((r) => r.me);
     return { code: s.code, name: s.name, no: s.no, games: s.games, of: s.of, complete: s.complete, champion: s.champion, rows, me: me ? { rank: me.rank, points: me.points } : null };
   }
@@ -1894,6 +1894,7 @@ class Room {
       myLineup: myTeam ? this.lineups[myTeam] || null : null,
       result: this.status === 'results' ? this.result : null,
       season: this.seasonFor(userId),
+      crests: this.groupCode ? this.crests || {} : {},
       judgeError: this.judgeError,
       judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,
       quiz: this.status === 'judging' && this.quiz ? {
