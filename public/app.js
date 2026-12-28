@@ -3107,17 +3107,23 @@
       <p class="small muted" style="margin-top:8px">All games, in any room. 👑 seasons won, 🏆 game titles, G games, 🎯 missions, 🔮 guessing points.</p>`;
     if (!sv) return `<h3 class="pf-sub">${esc(g.name)}</h3>${allTime}`;
     const c = sv.current;
-    const seasonTable = c.games ? `<table class="gboard"><thead><tr><th></th><th>Player</th><th>Played</th><th title="Wins">🏆</th><th>Top 3</th><th>Points</th></tr></thead>
-      <tbody>${c.rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>
-      <p class="small muted" style="margin-top:8px">Every game counts. Points per game: 1st 10, 2nd 6, 3rd 4, 4th 3, 5th 2, everyone else 1. Ties go to most wins, then most top-3 finishes.</p>`
-      : `<p class="small muted">No games yet in season ${c.no}. It starts with the group's next game.</p>`;
+    const rowsTable = (rows, champ) => `<table class="gboard"><thead><tr><th></th><th>Player</th><th>Played</th><th title="Wins">🏆</th><th>Top 3</th><th>Points</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${champ && i === 0 ? '👑' : i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`;
+    const rules = '<p class="small muted" style="margin-top:8px">Every game counts. Points per game: 1st 10, 2nd 6, 3rd 4, 4th 3, 5th 2, everyone else 1. Ties go to most wins, then most top-3 finishes.</p>';
+    const seasonTable = c.games ? rowsTable(c.rows) + rules : `<p class="small muted">No games yet in season ${c.no}. It starts with the group's next game.</p>`;
+    const pastPick = /^s\d+$/.test(tab) ? sv.past.find((p) => `s${p.no}` === tab) : null;
+    const pastTable = pastPick ? `${rowsTable(pastPick.rows, true)}<div class="past-row"><span>Season ${pastPick.no}${pastPick.champion ? `, won by <b>${esc(pastPick.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${pastPick.no}">Watch wrapped</button></div>` : '';
     const past = sv.past.length ? sv.past.map((p) => `<div class="past-row"><span>Season ${p.no}${p.champion ? `, won by <b>${esc(p.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${p.no}">Watch wrapped</button></div>`).join('')
       : `<p class="small muted">None yet. Season ${c.no} ends after game ${c.of}.</p>`;
     return `<h3 class="pf-sub">${esc(g.name)}</h3>
       <div class="small muted">${c.games ? `Season ${c.no}, game ${c.games} of ${c.of}` : `Season ${c.no} starts with the group's next game`}</div><div class="sprog"><i style="width:${(c.games / c.of) * 100}%"></i></div>
-      <div class="seg2"><button class="${tab === 'season' ? 'on' : ''}" data-btab="${g.code}:season">Season ${c.no}</button><button class="${tab === 'all' ? 'on' : ''}" data-btab="${g.code}:all">All-time</button></div>
-      ${tab === 'season' ? seasonTable : allTime}
-      <div class="past-h">Past seasons</div>${past}`;
+      <label class="season-pick"><span class="sr-only">Show</span><select data-bpick="${g.code}">
+        <option value="season" ${tab === 'season' || (/^s\d+$/.test(tab) && !pastPick) ? 'selected' : ''}>Season ${c.no}${sv.past.length ? ' (now)' : ''}</option>
+        ${sv.past.map((p) => `<option value="s${p.no}" ${tab === `s${p.no}` ? 'selected' : ''}>Season ${p.no}</option>`).join('')}
+        <option value="all" ${tab === 'all' ? 'selected' : ''}>All-time</option>
+      </select></label>
+      ${tab === 'all' ? allTime : pastPick ? pastTable : seasonTable}
+      ${pastPick ? '' : `<div class="past-h">Past seasons</div>${past}`}`;
   }
 
   // ---------- season wrapped: slides you tap through ----------
@@ -3217,6 +3223,12 @@
     setTimeout(() => URL.revokeObjectURL(link.href), 4000);
     toast('Season awards saved');
   }
+  document.addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-bpick]');
+    if (!sel) return;
+    ui.boardTab = { ...(ui.boardTab || {}), [sel.dataset.bpick]: sel.value };
+    renderStatsBox();
+  });
   document.addEventListener('click', (e) => {
     const w = e.target.closest('[data-wrap]');
     if (!w || e.target.closest('#wrapRoot')) return;

@@ -138,7 +138,7 @@ function seasonView(seasons, uid) {
   return {
     current: { no: live.no, games: live.games, of: SEASON_GAMES, rows: live.rows.map((r) => publicRow(r, uid)), me: mine(live) },
     latest: { no: latest.no, games: latest.games, complete: latest.complete, rows: latest.rows.map((r) => publicRow(r, uid)), me: mine(latest), champion: latest.complete ? latest.awards.champion?.name || null : null },
-    past: seasons.filter((s) => s.complete).map((s) => ({ no: s.no, champion: s.awards.champion?.name || null, endedAt: s.endedAt })).reverse(),
+    past: seasons.filter((s) => s.complete).map((s) => ({ no: s.no, champion: s.awards.champion?.name || null, endedAt: s.endedAt, rows: s.rows.map((r) => publicRow(r, uid)) })).reverse(),
     seasonsWon: seasons.filter((s) => s.complete && s.rows[0]).reduce((m, s) => ({ ...m, [s.rows[0].handle]: (m[s.rows[0].handle] || 0) + 1 }), {}),
   };
 }
