@@ -365,6 +365,7 @@ io.on('connection', (socket) => {
     const groups = profile ? await store.groupsFor(uid) : [];
     for (const g of groups) {
       g.live = liveRoom(g.roomCode);
+      g.owner = (await store.groupOwner(g.code)) === uid;
       delete g.roomCode;
       try {
         const x = await loadSeasons(g.code);
@@ -475,6 +476,20 @@ io.on('connection', (socket) => {
     if ((await store.groupCount(friend.uid)) >= MAX_GROUPS) throw new GameError(`${friend.handle} is already in ${MAX_GROUPS} groups.`);
     await store.addToGroup(code, friend.uid, me.uid);
     return { handle: friend.handle };
+  });
+  // Only the group's owner (who made it) can take someone out. Their games stay in their own
+  // history; the group's tables and seasons are worked out again without them.
+  handle('group:remove', async ({ userId: uid, code, handle: h }) => {
+    const me = await needProfile(uid);
+    code = cleanGroupCode(code);
+    if ((await store.groupOwner(code)) !== me.uid) throw new GameError('Only the person who made the group can remove members.');
+    const who = await store.profileByHandle(String(h || '').trim().toLowerCase());
+    if (!who || !(await store.inGroup(code, who.uid))) throw new GameError('That player is not in the group.');
+    if (who.uid === me.uid) throw new GameError('Use Leave to leave your own group.');
+    await store.removeFromGroup(code, who.uid);
+    const g = await store.group(code);
+    if (g?.room_code && rooms.has(g.room_code)) refreshSeason(rooms.get(g.room_code));
+    return { handle: who.handle };
   });
   handle('group:leave', async ({ userId: uid, code }) => {
     const me = await needProfile(uid);

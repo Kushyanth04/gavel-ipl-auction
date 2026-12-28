@@ -163,6 +163,8 @@ Sets follow the real auction order: two marquee sets, then rounds of capped batt
 
 Every human owner gets one random mission per game from a pool of 28 (buy 2 uncapped players under ₹50 L each, sign a keeper for ₹10 Cr+, win a player in the last 2 seconds...), checked automatically from what they buy. The auction opens with a 10-second "First player in..." card showing your mission, so nobody misses the first bid (the host can tap Start now). After that it sits in a 🤫 strip above the bid bar: tap to peek for a few seconds. Missions are revealed at the end, and a completed one adds +2 to the room table.
 
+**Removing members:** whoever made a group sees a ✕ on every other member's chip in the Groups card. Removing someone takes them out of the group's season and all-time tables (their games stay in their own history; everyone else keeps the points from where they finished). If the creator leaves, the member who joined first takes over. A removed player can rejoin with the group code.
+
 ## Group seasons
 
 Every 10 games a group plays make a season, and season 2 starts by itself after game 10. A game counts for the group when it's played in the group's room (games from before seasons existed count if two or more members played them together).

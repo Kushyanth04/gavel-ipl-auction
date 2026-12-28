@@ -975,3 +975,9 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 .season-note b { color: var(--text); font-size: 13.5px; }
 .season-note p { margin: 4px 0 0; }
 .season-note .sn-eg { font-variant-numeric: tabular-nums; color: var(--text); opacity: .85; }
+
+/* group member chip with a remove button (owner only) */
+.mchip { display: inline-flex; align-items: center; border-radius: 999px; background: rgba(238,240,230,.06); border: 1px solid var(--line-2); }
+.mchip .chip { border: 0; background: none; padding-right: 4px; }
+.chip-x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 4px 9px 4px 2px; line-height: 0; }
+.chip-x .gi { width: 13px; height: 13px; }

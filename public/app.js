@@ -863,7 +863,10 @@
       <div class="grp-head"><b>${esc(g.name)}</b><span class="small muted">${g.live ? '<span class="live-dot"></span> playing · ' : ''}${g.members.length} member${g.members.length > 1 ? 's' : ''}</span></div>
       ${groupSeasonLine(g)}
       <button class="btn ${g.live ? 'gold' : 'green'} block big" data-groom="${g.code}">${g.live ? `Join the group's room ${g.live.code}` : 'Start a room for the group'}</button>
-      <div class="grp-members">${g.members.map((m) => `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${esc(m.handle)}</button>`).join('')}</div>
+      <div class="grp-members">${g.members.map((m) => g.owner && !m.me
+        ? `<span class="mchip"><button class="chip" data-who="${esc(m.handle)}">${esc(m.handle)}</button><button class="chip-x" data-gremove="${g.code}:${esc(m.handle)}" aria-label="Remove ${esc(m.handle)} from the group">✕</button></span>`
+        : `<button class="chip ${m.me ? 'gold' : ''}" data-who="${esc(m.handle)}">${esc(m.handle)}</button>`).join('')}</div>
+      ${g.owner && g.members.length > 1 ? '<p class="small muted" style="margin:-4px 0 10px">You made this group, so you can remove members with ✕.</p>' : ''}
       <div class="pf-form gform"><input data-addid maxlength="16" placeholder="Add a friend by player ID" autocapitalize="none" aria-label="Friend's player ID" /><button class="btn" data-add="${g.code}">Add</button></div>
       <div class="grp-foot"><span class="small muted">Join code <b class="gcode">${g.code}</b></span><button class="btn sm ghost" data-gcopy="${g.code}">Copy</button><span class="spacer"></span><button class="btn sm ghost" data-gleave="${g.code}">Leave</button></div>
     </div>`;
@@ -916,6 +919,15 @@
     }
     const cp = e.target.closest('[data-gcopy]');
     if (cp) { try { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Code copied', true); } catch { toast(cp.dataset.gcopy); } return; }
+    const rm = e.target.closest('[data-gremove]');
+    if (rm) {
+      const [code, handle] = rm.dataset.gremove.split(':');
+      if (await confirmBox(`Remove ${handle}?`, `${esc(handle)} leaves the group. Their games stay in their own history, and the group's tables and seasons are worked out again without them. They can rejoin with the group code.`, 'Remove', true)) {
+        const r = await call('group:remove', { userId, code, handle });
+        if (r.ok) { toast(`Removed ${r.handle}.`, true); loadProfile(); }
+      }
+      return;
+    }
     const lv = e.target.closest('[data-gleave]');
     if (lv && await confirmBox('Leave this group?', 'Your games stay in your own history. You can rejoin with the code.', 'Leave', true)) {
       const r = await call('group:leave', { userId, code: lv.dataset.gleave });

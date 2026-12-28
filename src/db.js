@@ -332,6 +332,17 @@ module.exports = {
     const r = await client.execute({ sql: 'SELECT code,name,room_code FROM friend_groups WHERE room_code = ?', args: [roomCode] });
     return r.rows[0] ? { ...r.rows[0] } : null;
   },
+  // Who runs the group: whoever made it, or if they've left, the member who joined first
+  async groupOwner(code) {
+    const g = await this.group(code);
+    if (!g) return null;
+    if (await this.inGroup(code, g.created_by)) return g.created_by;
+    const r = await client.execute({ sql: 'SELECT uid FROM group_members WHERE code = ? ORDER BY joined_at LIMIT 1', args: [code] });
+    return r.rows[0]?.uid || null;
+  },
+  async removeFromGroup(code, uid) {
+    await client.execute({ sql: 'DELETE FROM group_members WHERE code = ? AND uid = ?', args: [code, uid] });
+  },
   async setGroupRoom(code, roomCode) {
     await client.execute({ sql: 'UPDATE friend_groups SET room_code = ? WHERE code = ?', args: [roomCode, code] });
   },
