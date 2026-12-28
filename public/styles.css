@@ -970,3 +970,8 @@ button, .btn { -webkit-tap-highlight-color: transparent; }
 /* host marker: gavel + "Host" */
 .host-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(255,182,39,.14); color: var(--amber); font-size: 11.5px; font-weight: 700; vertical-align: 2px; white-space: nowrap; }
 .host-chip .gi { width: 13px; height: 13px; color: inherit; filter: none; }
+
+.season-note { margin-top: 10px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.season-note b { color: var(--text); font-size: 13.5px; }
+.season-note p { margin: 4px 0 0; }
+.season-note .sn-eg { font-variant-numeric: tabular-nums; color: var(--text); opacity: .85; }

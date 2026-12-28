@@ -3129,9 +3129,12 @@
       <p class="small muted" style="margin-top:8px">All games, in any room. 🏆 seasons won, 👑 games won, G games, 🎯 missions, 🔮 guessing points.</p>`;
     if (!sv) return `<h3 class="pf-sub">${esc(g.name)}</h3>${allTime}`;
     const c = sv.current;
-    const rowsTable = (rows, champ) => `<table class="gboard"><thead><tr><th></th><th>Player</th><th>Played</th><th title="Games won">👑</th><th>Top 3</th><th>Points</th></tr></thead>
-      <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${champ && i === 0 ? '🏆' : i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`;
-    const rules = '<p class="small muted" style="margin-top:8px">Every game counts. Points per game: 1st 10, 2nd 6, 3rd 4, 4th 3, 5th 2, everyone else 1. Ties go to most wins, then most top-3 finishes.</p>';
+    const rowsTable = (rows, champ) => `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Games played">G</th><th title="Games won">👑</th><th title="Top-3 finishes">Top 3</th><th title="Missions done">🎯</th><th title="Guessing points">🔮</th><th title="Season points">Pts</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}" data-who="${esc(r.handle)}"><td>${champ && i === 0 ? '🏆' : i + 1}</td><td class="gname">${esc(r.handle)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.top3}</td><td>${r.missionsDone ?? 0}/${r.missions ?? 0}</td><td>${r.guessing ?? 0}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`;
+    const rules = `<div class="season-note"><b>How season points work</b>
+      <p>After each game's final verdict you get points for where you finished in that game's points table: 1st gets 10, 2nd gets 9, last gets 1, and the places in between are spread from 7 down to 1. So the gaps are wider in smaller games.</p>
+      <p class="sn-eg">10 teams: 10, 9, 7, 6, 5, 4, 3, 2, 1, 1<br>6 teams: 10, 9, 7, 5, 3, 1<br>4 teams: 10, 9, 7, 1</p>
+      <p>Tied teams share the higher place. Bots take places but aren't listed. Level on points? More wins goes higher, then more top-3 finishes. 🎯 missions and 🔮 guessing points are shown here but don't add to season points, because they already count in each game's points table.</p></div>`;
     const seasonTable = c.games ? rowsTable(c.rows) + rules : `<p class="small muted">No games yet in season ${c.no}. It starts with the group's next game.</p>`;
     const pastPick = /^s\d+$/.test(tab) ? sv.past.find((p) => `s${p.no}` === tab) : null;
     const pastTable = pastPick ? `${rowsTable(pastPick.rows, true)}<div class="past-row"><span>Season ${pastPick.no}${pastPick.champion ? `, won by <b>${esc(pastPick.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${pastPick.no}">Watch wrapped</button></div>` : '';

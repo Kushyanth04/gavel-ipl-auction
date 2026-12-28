@@ -40,9 +40,13 @@ assert(seasons.length === 3, 'three seasons: ' + seasons.map((s) => s.games));
 assert(seasons[0].games === 10 && seasons[0].complete && seasons[1].games === 10 && seasons[2].games === 2 && !seasons[2].complete, '10 + 10 + 2 (solo and outside games left out)');
 const s1 = seasons[0];
 const ravi = s1.rows.find((r) => r.name === 'Ravi');
-// Ravi: 1st in 7 games (10 each), 2nd in 3 (6 each) = 88
-assert(ravi.points === 88 && s1.rows[0].name === 'Ravi', 'Ravi tops season 1 with 88: ' + ravi.points);
-assert(s1.rows.find((r) => r.name === 'Kush').points === 3 * 10 + 7 * 6, 'Kush 72');
+// 5-team games: 1st 10, 2nd 9, 3rd 7, 4th 4, last 1. Ravi: 1st in 7 games, 2nd in 3 = 97
+assert(ravi.points === 97 && s1.rows[0].name === 'Ravi', 'Ravi tops season 1 with 97: ' + ravi.points);
+assert(s1.rows.find((r) => r.name === 'Kush').points === 3 * 10 + 7 * 9, 'Kush 93');
+assert(s1.rows.find((r) => r.name === 'Krishna').points === 70 && s1.rows.find((r) => r.name === 'Sai').points === 20, 'Krishna 70, Sai 20');
+const sv1 = S.seasonView(seasons, 'u3').past.find((p) => p.no === 1).rows.find((r) => r.name === 'Krishna');
+assert(sv1.missionsDone === 10 && sv1.missions === 10 && sv1.guessing === 10, 'missions and guessing columns: ' + JSON.stringify(sv1));
+assert(S.placePoints(1, 10) === 10 && S.placePoints(2, 10) === 9 && S.placePoints(3, 10) === 7 && S.placePoints(10, 10) === 1 && S.placePoints(4, 4) === 1 && S.placePoints(3, 6) === 7 && S.placePoints(5, 6) === 3, 'scale');
 assert(s1.rows.find((r) => r.name === 'Sai').played === 5, 'Sai played 5');
 assert(s1.awards.champion.name === 'Ravi' && s1.awards.runnerUp.name === 'Kush', 'champion and runner-up');
 assert(s1.awards.orangeCap.name === 'Krishna', 'orange cap: best judge scores');

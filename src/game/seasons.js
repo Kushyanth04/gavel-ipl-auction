@@ -7,8 +7,18 @@
 //   - an older game without one counts if it was in the group's current room, or 2+ members played it
 
 const SEASON_GAMES = 10;
-const PLACE_POINTS = [10, 6, 4, 3, 2]; // 1st..5th, everyone after that gets 1
-const placePoints = (rank) => PLACE_POINTS[rank - 1] ?? 1;
+// Season points for a finish: 1st 10, 2nd 9, last 1, and the places in between spread evenly from
+// 7 down to 1, so the gaps are wider in smaller games. With 10 teams: 10, 9, 7, 6, 5, 4, 3, 2, 1, 1.
+// Tied teams already share the higher rank in the history lines.
+function placePoints(rank, teams) {
+  const n = Math.max(1, Number(teams) || 1);
+  const r = Math.min(Math.max(1, Number(rank) || 1), n);
+  if (r === 1) return 10;
+  if (r === n) return 1;
+  if (r === 2) return 9;
+  const step = Math.max(1, 6 / (n - 3));
+  return Math.max(1, Math.round(7 - (r - 3) * step));
+}
 const num = (x) => (x == null ? null : Number(x));
 
 function groupGames({ code, roomCode, members, rows, summaries }) {
@@ -52,7 +62,7 @@ function table(games, members) {
         }));
       }
       const rank = Number(l.rank);
-      const pts = placePoints(rank);
+      const pts = placePoints(rank, l.of_teams);
       r.played++;
       r.points += pts;
       if (Number(l.champion)) r.wins++;
@@ -128,7 +138,10 @@ function buildSeasons(input) {
   return seasons;
 }
 
-const publicRow = (r, uid) => ({ name: r.name, handle: r.handle, played: r.played, wins: r.wins, top3: r.top3, points: r.points, move: r.move ?? null, me: r.uid === uid });
+const publicRow = (r, uid) => ({
+  name: r.name, handle: r.handle, played: r.played, wins: r.wins, top3: r.top3, points: r.points,
+  missionsDone: r.missionsDone, missions: r.missions, guessing: r.purple, move: r.move ?? null, me: r.uid === uid,
+});
 
 // What the Groups screen needs: the season in progress (or the one just finished), past seasons
 function seasonView(seasons, uid) {
@@ -159,4 +172,4 @@ function wrappedFor(season, uid) {
   };
 }
 
-module.exports = { SEASON_GAMES, PLACE_POINTS, placePoints, buildSeasons, seasonView, wrappedFor, groupGames };
+module.exports = { SEASON_GAMES, placePoints, buildSeasons, seasonView, wrappedFor, groupGames };
