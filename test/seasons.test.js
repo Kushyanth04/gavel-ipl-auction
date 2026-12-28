@@ -59,6 +59,7 @@ assert(s3.rows.every((r) => r.move !== undefined), 'rank moves in the latest sea
 
 const view = S.seasonView(seasons, 'u1');
 assert(view.current.no === 3 && view.current.games === 2 && view.past.length === 2 && view.past[0].no === 2, 'view: season 3 in progress, 2 past');
+assert(view.seasonsWon.ravi === 2 && !view.seasonsWon.kush, 'seasons won: ' + JSON.stringify(view.seasonsWon));
 assert(view.current.rows.find((r) => r.me).name === 'Kush', 'me flag');
 const w = S.wrappedFor(s1, 'u1');
 assert(w.me.rank === 2 && w.me.played === 10 && w.me.favTeam.team === 'RCB' && w.me.biggest.price === 2100, 'personal slide data: ' + JSON.stringify(w.me));

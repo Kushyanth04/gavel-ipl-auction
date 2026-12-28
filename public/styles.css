@@ -134,7 +134,7 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
 .pf-head h2 { margin-bottom: 0; }
 .pf-form { display: grid; grid-template-columns: 1fr 120px auto; gap: 10px; align-items: end; margin-top: 12px; }
 .pf-form .field { margin: 0; }
-.pf-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 14px 0 6px; }
+.pf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0 6px; }
 .pf-stats div { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
 .pf-stats b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .pf-stats span { color: var(--muted); font-size: 12px; }
@@ -167,7 +167,7 @@ input:focus, select:focus { outline: none; border-color: var(--amber); box-shado
   .pf-form .btn { grid-column: 1 / -1; }
   .pf-form.gform { grid-template-columns: 1fr auto; }
   .pf-form.gform .btn { grid-column: auto; }
-  .pf-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .steps { margin-top: 44px; max-width: 760px; }
 .steps h2 { font-size: 28px; margin-bottom: 14px; }

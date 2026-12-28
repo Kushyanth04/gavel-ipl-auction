@@ -677,10 +677,8 @@
   }
   function profileStats(st) {
     if (!st || !st.games) return '<p class="muted small">No finished games yet. Your results land here after each verdict.</p>';
-    const avg = (x) => (x == null ? '–' : (Math.round(Number(x) * 10) / 10).toString());
     const cells = [
-      ['Games', st.games], ['Titles 🏆', st.wins], ['Avg finish', avg(st.avg_rank)], ['Avg score', avg(st.avg_score)],
-      ['Guessing pts', st.oracles], ['Missions', `${st.missions_done}/${st.missions}`],
+      ['Games', st.games], ['Titles 🏆', st.wins], ['Guessing pts', st.oracles], ['Missions', `${st.missions_done}/${st.missions}`],
     ];
     return `<div class="pf-stats">${cells.map(([k, v]) => `<div><b>${esc(String(v))}</b><span>${k}</span></div>`).join('')}</div>
       ${st.favTeam || st.biggestBuy ? `<p class="small muted">${st.favTeam ? `Usually ${esc(st.favTeam)}.` : ''} ${st.biggestBuy ? `Biggest buy: ${esc(st.biggestBuy)}.` : ''}</p>` : ''}`;
@@ -3102,9 +3100,11 @@
   function groupBoardHtml(g) {
     const sv = g.season;
     const tab = (ui.boardTab || {})[g.code] || 'season';
-    const allTime = `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Titles">🏆</th><th title="Games">G</th><th title="Points">Pts</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
-      <tbody>${g.members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>
-      <p class="small muted" style="margin-top:8px">All games, in any room. 🏆 titles, G games, 🎯 missions, 🔮 guessing points.</p>`;
+    const won = sv?.seasonsWon || {};
+    const members = [...g.members].sort((a, b) => (won[b.handle] || 0) - (won[a.handle] || 0) || b.wins - a.wins || b.points - a.points || b.games - a.games);
+    const allTime = `<table class="gboard"><thead><tr><th></th><th>Player</th><th title="Seasons won">👑</th><th title="Titles">🏆</th><th title="Games">G</th><th title="Points">Pts</th><th title="Missions completed">🎯</th><th title="Guessing points">🔮</th></tr></thead>
+      <tbody>${members.map((m, i) => `<tr class="${m.me ? 'me' : ''}" data-who="${esc(m.handle)}"><td>${i + 1}</td><td class="gname">${esc(m.handle)}</td><td>${won[m.handle] || 0}</td><td>${m.wins}</td><td>${m.games}</td><td>${Math.round(Number(m.points) * 2) / 2}</td><td>${m.missions_done}/${m.missions}</td><td>${m.oracles}</td></tr>`).join('')}</tbody></table>
+      <p class="small muted" style="margin-top:8px">All games, in any room. 👑 seasons won, 🏆 game titles, G games, 🎯 missions, 🔮 guessing points.</p>`;
     if (!sv) return `<h3 class="pf-sub">${esc(g.name)}</h3>${allTime}`;
     const c = sv.current;
     const seasonTable = c.games ? `<table class="gboard"><thead><tr><th></th><th>Player</th><th>Played</th><th title="Wins">🏆</th><th>Top 3</th><th>Points</th></tr></thead>

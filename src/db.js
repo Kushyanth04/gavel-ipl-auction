@@ -278,7 +278,7 @@ module.exports = {
     const r = await client.execute({
       sql: `SELECT COUNT(*) AS games, COALESCE(SUM(champion),0) AS wins, COALESCE(SUM(oracles),0) AS oracles,
         COALESCE(SUM(CASE WHEN mission = 1 THEN 1 ELSE 0 END),0) AS missions_done, COUNT(mission) AS missions,
-        AVG(rank) AS avg_rank, AVG(COALESCE(final_score, mega_score)) AS avg_score, COALESCE(SUM(points),0) AS points,
+        COALESCE(SUM(points),0) AS points,
         MAX(best_buy_price) AS biggest_price FROM game_history WHERE uid = ?`,
       args: [uid],
     });
@@ -349,7 +349,7 @@ module.exports = {
     for (const g of gs.rows) {
       const lb = await client.execute({
         sql: `SELECT p.handle, p.name, m.uid, COUNT(h.uid) AS games, COALESCE(SUM(h.champion),0) AS wins,
-            COALESCE(SUM(h.points),0) AS points, AVG(h.rank) AS avg_rank, COALESCE(SUM(h.oracles),0) AS oracles,
+            COALESCE(SUM(h.points),0) AS points, COALESCE(SUM(h.oracles),0) AS oracles,
             COALESCE(SUM(CASE WHEN h.mission = 1 THEN 1 ELSE 0 END),0) AS missions_done, COUNT(h.mission) AS missions
           FROM group_members m JOIN profiles p ON p.uid = m.uid LEFT JOIN game_history h ON h.uid = m.uid
           WHERE m.code = ? GROUP BY m.uid ORDER BY wins DESC, points DESC, games DESC`,
