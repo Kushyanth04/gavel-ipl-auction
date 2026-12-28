@@ -3129,6 +3129,10 @@
       <button class="${onSeason ? '' : 'on'}" data-bmode="${code}:all">All-time</button>
     </div>`;
   }
+  // Above a season table: who won it, or TBD while it's still being played
+  function champStrip(no, champion, left) {
+    return `<div class="champ-strip ${champion ? 'won' : ''}"><span class="cs-k">🏆 Season ${no} champion</span><b>${champion ? esc(champion) : 'TBD'}</b>${!champion && left > 0 ? `<span class="cs-note">${left} game${left === 1 ? '' : 's'} to go</span>` : ''}</div>`;
+  }
   // Stats → Groups: season table, all-time table, past seasons
   function groupBoardHtml(g) {
     const sv = g.season;
@@ -3149,12 +3153,13 @@
       <p>Tied teams share the higher place. Bots take places but aren't listed. Level on points? More wins goes higher, then more top-3 finishes. 🎯 missions and 🔮 guessing points are shown here but don't add to season points, because they already count in each game's points table.</p></div>`;
     const seasonTable = c.games ? rowsTable(c.rows) + rules : `<p class="small muted">No games yet in season ${c.no}. It starts with the group's next game.</p>`;
     const pastPick = /^s\d+$/.test(tab) ? sv.past.find((p) => `s${p.no}` === tab) : null;
-    const pastTable = pastPick ? `${rowsTable(pastPick.rows, true)}<div class="past-row"><span>Season ${pastPick.no}${pastPick.champion ? `, won by <b>${esc(pastPick.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${pastPick.no}">Watch wrapped</button></div>` : '';
+    const pastTable = pastPick ? `${rowsTable(pastPick.rows, true)}<div class="past-row" style="justify-content:flex-end"><button class="btn sm" data-wrap="${g.code}:${pastPick.no}">Watch season ${pastPick.no} wrapped</button></div>` : '';
     const past = sv.past.length ? sv.past.map((p) => `<div class="past-row"><span>Season ${p.no}${p.champion ? `, won by <b>${esc(p.champion)}</b>` : ''}</span><button class="btn sm" data-wrap="${g.code}:${p.no}">Watch wrapped</button></div>`).join('')
       : `<p class="small muted">None yet. Season ${c.no} ends after game ${c.of}.</p>`;
     return `<h3 class="pf-sub">${esc(g.name)}</h3>
       <div class="small muted">${c.games ? `Season ${c.no}, game ${c.games} of ${c.of}` : `Season ${c.no} starts with the group's next game`}</div><div class="sprog"><i style="width:${(c.games / c.of) * 100}%"></i></div>
       ${boardSwitch(g.code, c, sv.past, bt)}
+      ${tab === 'all' ? '' : champStrip(pastPick ? pastPick.no : c.no, pastPick ? pastPick.champion : null, pastPick ? 0 : c.of - c.games)}
       ${tab === 'all' ? allTime : pastPick ? pastTable : seasonTable}
       ${pastPick ? '' : `<div class="past-h">Past seasons</div>${past}`}`;
   }
