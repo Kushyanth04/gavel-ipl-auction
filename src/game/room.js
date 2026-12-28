@@ -1599,7 +1599,7 @@ class Room {
       this.trophies[m.userId] = (this.trophies[m.userId] || 0) + 1;
       names.push(`${m.name} (${c.team})`);
     }
-    if (names.length) this.addChat(null, `🏆 Game ${this.gameNo} champion${names.length > 1 ? 's' : ''}: ${names.join(', ')} with ${top} points.`);
+    if (names.length) this.addChat(null, `👑 Game ${this.gameNo} champion${names.length > 1 ? 's' : ''}: ${names.join(', ')} with ${top} points.`);
     try {
       this.result.highlights = this.highlights();
     } catch (e) {
