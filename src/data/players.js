@@ -540,8 +540,8 @@ const PLAYERS = RAW.map(([name, country, role, bat, bowl, bowlType, batPos, capp
   };
 });
 
-const { describe } = require('./styles');
-for (const p of PLAYERS) p.desc = describe(p);
+const { describe, describeDetailed } = require('./styles');
+for (const p of PLAYERS) { p.desc = describe(p); p.judgeDesc = describeDetailed(p); }
 
 const seen = new Map();
 for (const p of PLAYERS) {

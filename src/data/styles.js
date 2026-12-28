@@ -101,20 +101,19 @@ const STYLE_NAMES = {
 };
 const SLOT = { top: 'top-order', mid: 'middle-order', fin: 'finisher', tail: 'lower-order' };
 
-// One short line, e.g. "Left-hand top-order batter, bowls part-time off-spin"
-function describe(p) {
+// Detailed line for the AI judge only (batting slot helps it rate an XI),
+// e.g. "Left-hand top-order batter, bowls part-time off-spin"
+function describeDetailed(p) {
   const [hand = '', style = ''] = (STYLES[p.name] || '|').split('|');
   const handTxt = hand === 'L' ? 'left-hand' : hand === 'R' ? 'right-hand' : '';
   const bowlTxt = STYLE_NAMES[style] || (p.bowlType === 'P' ? 'pace' : p.bowlType === 'S' ? 'spin' : '');
-  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const slot = SLOT[p.batPos] || '';
   if (p.role === 'BOWL') {
     const extra = p.bat >= 40 ? ', useful with the bat' : '';
     return cap(`${bowlTxt ? bowlTxt + ' ' : ''}bowler${extra}`);
   }
   if (p.role === 'AR') {
-    const kind = p.bat >= p.bowl + 8 ? 'batting all-rounder' : p.bowl >= p.bat + 8 ? 'bowling all-rounder' : 'all-rounder';
-    const parts = [kind];
+    const parts = [arKind(p)];
     const batAs = { top: 'top-order bat', mid: 'middle-order bat', fin: 'finisher', tail: 'lower-order bat' }[p.batPos] || 'bat';
     parts.push(`${handTxt ? handTxt + ' ' : ''}${batAs}`);
     if (bowlTxt) parts.push(STYLE_NAMES[style] ? bowlTxt : `bowls ${bowlTxt}`);
@@ -126,4 +125,26 @@ function describe(p) {
   return cap(lead + part);
 }
 
-module.exports = { STYLES, describe };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const arKind = (p) => (p.bat >= p.bowl + 8 ? 'batting all-rounder' : p.bowl >= p.bat + 8 ? 'bowling all-rounder' : 'all-rounder');
+
+// The short line players see under the name.
+//   Batter / keeper: batting hand only    "Right-hand batter", "Left-hand wicketkeeper-batter"
+//   All-rounder: type, hand, bowling      "Batting all-rounder, right-hand bat, left-arm orthodox spin"
+//   Bowler: bowling style only            "Right-arm fast bowler", "Leg-spin bowler"
+function describe(p) {
+  const [hand = '', style = ''] = (STYLES[p.name] || '|').split('|');
+  const handTxt = hand === 'L' ? 'left-hand' : hand === 'R' ? 'right-hand' : '';
+  const bowlTxt = STYLE_NAMES[style] || (p.bowlType === 'P' ? 'pace' : p.bowlType === 'S' ? 'spin' : '');
+  if (p.role === 'BOWL') return cap(`${bowlTxt ? bowlTxt + ' ' : ''}bowler`);
+  if (p.role === 'AR') {
+    const parts = [arKind(p)];
+    if (handTxt) parts.push(`${handTxt} bat`);
+    if (bowlTxt) parts.push(STYLE_NAMES[style] ? bowlTxt : `bowls ${bowlTxt}`);
+    return cap(parts.join(', '));
+  }
+  const who = p.role === 'WK' ? 'wicketkeeper-batter' : 'batter';
+  return cap(`${handTxt ? handTxt + ' ' : ''}${who}`);
+}
+
+module.exports = { STYLES, describe, describeDetailed };

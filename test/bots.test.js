@@ -23,7 +23,9 @@ const P = new Map(PLAYERS.map((p) => [p.id, p]));
   assert(cr.ok, 'create');
   for (let i = 0; i < 3; i++) assert((await call('host:addBot')).ok, 'add bot');
   await sleep(100);
-  assert(!(await call('host:addBot')).ok || st.members.filter((m) => m.bot).length === 4, 'bot cap');
+  const fourth = await call('host:addBot');
+  await sleep(150); // state arrives just after the reply (compressed push)
+  assert(!fourth.ok || st.members.filter((m) => m.bot).length === 4, 'bot cap');
   const botsIn = st.members.filter((m) => m.bot);
   console.log('bots:', botsIn.map((m) => `${m.name} (${m.team})`).join(', '));
   assert(botsIn.every((m) => !m.style), 'bot style hidden before results');

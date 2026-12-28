@@ -12,7 +12,17 @@ const assert = (c, m) => { if (!c) { console.error('ASSERT FAILED:', m); process
 const catalog = new Map(PLAYERS.map((p) => [p.id, p]));
 for (const p of PLAYERS) assert(typeof p.desc === 'string' && p.desc.length > 5, 'desc for ' + p.name);
 const hardik = PLAYERS.find((p) => p.name === 'Hardik Pandya');
-assert(/finisher/.test(hardik.desc) && /fast-medium/.test(hardik.desc), 'all-rounder line has batting and bowling: ' + hardik.desc);
+assert(hardik.desc === 'All-rounder, right-hand bat, right-arm fast-medium', 'all-rounder: hand and bowling: ' + hardik.desc);
+const by = (n) => PLAYERS.find((p) => p.name === n);
+assert(by('Jos Buttler').desc === 'Right-hand wicketkeeper-batter', 'keeper: hand only: ' + by('Jos Buttler').desc);
+assert(by('Virat Kohli').desc === 'Right-hand batter', 'batter: hand only');
+assert(by('Jasprit Bumrah').desc === 'Right-arm fast bowler', 'bowler: style only');
+for (const p of PLAYERS) {
+  assert(!/top-order|middle-order|lower-order|finish|tail|useful with the bat|part-time|, bat,/.test(p.desc), 'short line stays simple: ' + p.desc);
+  if (p.role === 'BOWL') assert(!/hand/.test(p.desc), 'no batting hand for bowlers: ' + p.desc);
+}
+// the judge still gets the batting slot
+assert(/top-order|finisher|middle-order/.test(hardik.judgeDesc) || /bat/.test(hardik.judgeDesc), 'judge line keeps detail');
 
 const room = new Room({ code: 'DESC01', hostId: 'h', catalog, emit: () => {} });
 room.join('h', 'Kush', 's1', 'CSK');
@@ -30,6 +40,6 @@ clearTimeout(room._timer);
 room.resolve('timer');
 clearTimeout(room._gapTimer);
 const prompt = buildPrompt(room.buildJudgeEntries({ lock: false }));
-assert(prompt.includes(real.desc.charAt(0).toLowerCase() + real.desc.slice(1)), 'description in judge prompt');
+assert(prompt.includes(real.judgeDesc.charAt(0).toLowerCase() + real.judgeDesc.slice(1)), 'detailed description in judge prompt');
 console.log('DESC OK');
 process.exit(0);

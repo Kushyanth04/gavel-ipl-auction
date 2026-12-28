@@ -13,7 +13,8 @@ function describePlayer(p, lineup) {
   if (p.id === lineup.vc) tags.push('VC');
   if (p.id === lineup.wk) tags.push('WK');
   const bowl = p.bowlType && p.bowl >= 40 ? `, bowls ${BOWL_NAMES[p.bowlType]}` : '';
-  const what = p.desc ? p.desc.charAt(0).toLowerCase() + p.desc.slice(1) : `${ROLE_NAMES[p.role]}${bowl}`;
+  const d = p.judgeDesc || p.desc;
+  const what = d ? d.charAt(0).toLowerCase() + d.slice(1) : `${ROLE_NAMES[p.role]}${bowl}`;
   return `${p.name}${tags.length ? ` (${tags.join(', ')})` : ''} - ${what}, ${p.countryName}${p.overseas ? ' [OS]' : ''}${p.capped ? '' : ', uncapped'}, bought for ${fmtLakhs(p.price)}`;
 }
 

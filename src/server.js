@@ -2,6 +2,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const express = require('express');
+const compression = require('compression');
 const { Server } = require('socket.io');
 const store = require('./db');
 const { PLAYERS } = require('./data/players');
@@ -78,11 +79,20 @@ async function iceServers() {
 }
 
 const catalog = new Map(PLAYERS.map((p) => [p.id, p]));
+// the judge's detailed line stays on the server
+const PUBLIC_PLAYERS = PLAYERS.map(({ judgeDesc, ...p }) => p);
 const rooms = new Map();
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { pingInterval: 10000, pingTimeout: 8000 });
+// Bandwidth: every state push is compressed (permessage-deflate). The zlib window carries over
+// between messages, so a push that mostly repeats the last one costs very little.
+const io = new Server(server, {
+  pingInterval: 10000,
+  pingTimeout: 8000,
+  perMessageDeflate: { threshold: 512, zlibDeflateOptions: { level: 6, memLevel: 8 } },
+  httpCompression: { threshold: 512 },
+});
 
 // ---------- state fan-out (coalesced to one push per tick per room) ----------
 const pending = new Set();
@@ -192,11 +202,13 @@ async function restoreRooms() {
 }
 
 // ---------- HTTP ----------
+// gzip pages, scripts and JSON (app.js and the player list shrink to about a fifth)
+app.use(compression({ threshold: 1024 }));
 app.use(express.json());
 app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
-  res.json({ players: PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig(), reactions: REACTIONS, banter: BANTER });
+  res.json({ players: PUBLIC_PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig(), reactions: REACTIONS, banter: BANTER });
 });
 app.get('/api/ice', async (_req, res) => {
   const list = await iceServers();
