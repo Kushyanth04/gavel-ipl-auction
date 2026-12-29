@@ -221,3 +221,16 @@ test/persist.test.js   restart mid-auction and come back; player IDs, PINs and h
 ---
 
 © 2026 Kushyanth
+
+## Saving bandwidth and the wake-up screen
+
+Render's free plan includes 5 GB of outbound bandwidth a month. Socket pushes are compressed
+(permessage-deflate) and pages, scripts and the player list are gzip/brotli compressed, so a game
+night uses a few tens of MB. Phones keep an offline copy of the page (`public/sw.js`), so it opens
+straight away even while the free server sleeps, and shows "Warming up the auction room…" until
+the server answers. When a new version is live, a phone with an older copy reloads once.
+
+## Game recap
+
+After the final verdict, "Share game recap" makes a picture of the night: champion, 2nd and 3rd,
+steal, biggest bidding war, worst overpay and your own finish.

@@ -1,6 +1,7 @@
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const express = require('express');
 const compression = require('compression');
 const { Server } = require('socket.io');
@@ -10,7 +11,9 @@ const { TEAMS, DEFAULT_SETTINGS, SETTING_LIMITS } = require('./game/constants');
 const { Room, GameError } = require('./game/room');
 const REACTIONS = ['🔥', '😂', '💸', '🤡'];
 // one-tap banter lines that float up with the sender's team and name
-const BANTER = ['Paisa barbaad 💸', 'Steal deal! 🤑', 'Overpaid much? 😂', 'Enti ra idi? 🤦'];
+const BANTER = ['Paisa barbaad 💸', 'Steal deal! 🤑', 'Overpaid much? 😂', 'Enti ra idi? 🤦',
+  'Dabbulu chetlaku kaayavu ra 💸', 'Thaggedhe le 😤', 'Mass ra mama 🔥', 'Pakka steal ra idhi 🤑',
+  'Inka penchu chuddam 😏', 'Budget ayipoyindha? 😂', 'Asalu em kontunnav ra? 🤡', 'Ayyo paapam 😢'];
 const { LineupError } = require('./game/lineup');
 const { buildPrompt, parseReply, heuristicJudge } = require('./game/judge');
 const seasons = require('./game/seasons');
@@ -205,7 +208,17 @@ async function restoreRooms() {
 // gzip pages, scripts and JSON (app.js and the player list shrink to about a fifth)
 app.use(compression({ threshold: 1024 }));
 app.use(express.json());
-app.get('/api/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
+// Build version: phones running an older saved copy of the page reload once when it changes
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const APP_JS = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+const VERSION = crypto.createHash('sha1')
+  .update(APP_JS).update(fs.readFileSync(path.join(PUBLIC_DIR, 'styles.css'))).update(fs.readFileSync(path.join(PUBLIC_DIR, 'icons.js')))
+  .digest('hex').slice(0, 10);
+app.get('/api/health', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true, rooms: rooms.size, v: VERSION }); });
+app.get('/app.js', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.type('application/javascript').send(`window.GAVEL_V=${JSON.stringify(VERSION)};\n${APP_JS}`);
+});
 app.get('/api/meta', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
   res.json({ players: PUBLIC_PLAYERS, teams: TEAMS, defaults: DEFAULT_SETTINGS, limits: SETTING_LIMITS, iceServers: staticIceServers(), voiceRelay: hasRelayConfig(), reactions: REACTIONS, banter: BANTER });
@@ -224,7 +237,11 @@ app.get('/api/rooms/:code', (req, res) => {
     seats: [...room.members.values()].filter((m) => m.team && !m.bot).map((m) => ({ name: m.name, team: m.team, online: m.sockets.size > 0 })),
   });
 });
-app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
+app.use(express.static(PUBLIC_DIR, {
+  extensions: ['html'],
+  // the offline copy (sw.js) and the page itself are always checked for updates
+  setHeaders: (res, file) => { if (/sw\.js$|\.html$/.test(file)) res.set('Cache-Control', 'no-cache'); },
+}));
 app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 // Host ends the room for everyone

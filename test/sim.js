@@ -60,7 +60,7 @@ function bot(name) {
     b.s.on('float', (f) => floats.push(f));
     await sleep(2100);
     assert((await a.call('banter', { i: 0 })).ok, 'banter');
-    assert(!(await a.call('banter', { i: 9 })).ok, 'unknown banter line');
+    assert(!(await a.call('banter', { i: 99 })).ok, 'unknown banter line');
     await a.call('chat', { text: 'Bumrah is mine' });
     await a.call('chat', { text: 'second one too soon' });
     await a.call('chat', { text: 'x'.repeat(60) });

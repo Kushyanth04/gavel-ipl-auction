@@ -1894,6 +1894,7 @@ class Room {
       myLineup: myTeam ? this.lineups[myTeam] || null : null,
       result: this.status === 'results' ? this.result : null,
       season: this.seasonFor(userId),
+      groupName: this.groupName || null,
       crests: this.groupCode ? this.crests || {} : {},
       judgeError: this.judgeError,
       judgeStatus: this.status === 'judging' ? this.judgeStatus || null : null,

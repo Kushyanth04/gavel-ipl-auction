@@ -2283,7 +2283,7 @@
         <p class="small muted" style="margin-top:14px">${r.judge === 'manual' ? "Judged by the host's ChatGPT / Claude" : 'Judged by the built-in scorer (player ratings only)'}</p>
         ${gameStart() ? `<p class="small muted stage-times">⏱ ${stageTimes()}</p>` : ''}
       </div>
-      ${S.me.team && r.teams.some((t) => t.team === S.me.team) ? `<div class="row" style="justify-content:center;margin:12px 0 0"><button class="btn" id="shareCard">📤 Share my team card</button></div>` : ''}
+      ${(S.me.team && r.teams.some((t) => t.team === S.me.team)) || (S.final && S.gameTotals?.length) ? `<div class="row" style="justify-content:center;margin:12px 0 0;gap:8px;flex-wrap:wrap">${S.final && S.gameTotals?.length ? '<button class="btn" id="shareRecap">📸 Share game recap</button>' : ''}${S.me.team && r.teams.some((t) => t.team === S.me.team) ? '<button class="btn" id="shareCard">📤 Share my team card</button>' : ''}</div>` : ''}
       ${S.final ? '' : `<div id="standingsBox">${standingsHtml()}</div>`}
       <div class="rank-grid">${r.teams.map((t, i) => {
         const team = S.teams.find((x) => x.code === t.team);
@@ -2915,7 +2915,7 @@
     el.dataset.drawn = '1';
     const R = META.reactions || ['🔥', '😂', '💸', '🤡'];
     const B = META.banter || [];
-    el.innerHTML = `${react.banterOpen && B.length ? `<div class="banter-pop">${B.map((x, i) => `<button data-b="${i}">${esc(x)}</button>`).join('')}</div>` : ''}
+    el.innerHTML = `${react.banterOpen && B.length ? `<div class="banter-pop${B.length > 6 ? ' grid' : ''}">${B.map((x, i) => `<button data-b="${i}">${esc(x)}</button>`).join('')}</div>` : ''}
       <div class="react-col">${R.map((x) => `<button data-r="${x}" aria-label="React ${x}">${x}</button>`).join('')}
       ${B.length ? `<button data-r="banter" class="${react.banterOpen ? 'on' : ''}" aria-label="Banter lines">💬</button>` : ''}</div>`;
   }
@@ -3304,7 +3304,7 @@
     link.download = file.name;
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 4000);
-    toast('Season awards saved');
+    toast('Season awards saved', true);
   }
   document.addEventListener('change', (e) => {
     const sel = e.target.closest('select[data-bpick]');
@@ -3336,11 +3336,161 @@
   }
   document.addEventListener('visibilitychange', syncWakeLock);
 
+  // ---------- per-game recap image ----------
+  function crestImage(id, size) {
+    if (!id || !window.GavelIcons?.crest) return Promise.resolve(null);
+    const svg = GavelIcons.crest(id, size).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => res(null);
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+  }
+  async function shareRecap() {
+    const tot = S.gameTotals || [];
+    if (!tot.length) return;
+    const h = S.result?.highlights || {};
+    const owner = (t) => S.teams.find((x) => x.code === t)?.owner;
+    const who = (t) => owner(t)?.name || t;
+    const W = 1080, H = 1350, X = 72;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    try { await document.fonts.load("800 80px 'Big Shoulders Display'"); } catch { /* fallback font */ }
+    const fit = (t, max) => { let s2 = String(t); while (g.measureText(s2).width > max && s2.length > 4) s2 = s2.slice(0, -2) + '…'; return s2; };
+    g.fillStyle = '#0B231B'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#FFB627'; g.font = "800 120px 'Big Shoulders Display', sans-serif";
+    g.fillText(`GAME ${S.gameNo} RECAP`, X, 190);
+    g.fillStyle = 'rgba(238,240,230,.7)'; g.font = '600 38px Archivo, sans-serif';
+    const when = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    g.fillText(fit(`${S.groupName || `Room ${S.code}`}, ${when}`, W - 2 * X), X, 252);
+    // champion
+    const top = tot[0];
+    const champs = tot.filter((x) => x.points === top.points);
+    g.fillStyle = 'rgba(255,182,39,.10)'; g.fillRect(X, 300, W - 2 * X, 250);
+    g.fillStyle = '#FFB627'; g.fillRect(X, 300, 8, 250);
+    g.fillStyle = 'rgba(238,240,230,.75)'; g.font = '600 36px Archivo, sans-serif';
+    g.fillText(`Game champion${champs.length > 1 ? 's (tied)' : ''}`, X + 44, 362);
+    const champImg = await crestImage(S.crests?.[owner(top.team)?.userId], 150);
+    let cx = X + 44;
+    if (champImg) { g.drawImage(champImg, X + 40, 385, 140, 140); cx = X + 210; }
+    g.fillStyle = '#FFB627'; g.font = "800 96px 'Big Shoulders Display', sans-serif";
+    g.fillText(fit(champs.map((c) => who(c.team)).join(' & '), W - X - cx - 40), cx, 470);
+    g.fillStyle = '#EEF0E6'; g.font = '700 38px Archivo, sans-serif';
+    g.fillText(`${champs.map((c) => c.team).join(', ')} · ${pts(top.points)} points`, cx, 525);
+    // 2nd and 3rd
+    let y = 625;
+    tot.filter((x) => x.points < top.points).slice(0, 2).forEach((t) => {
+      const place = tot.findIndex((x) => x.points === t.points) + 1;
+      g.fillStyle = 'rgba(238,240,230,.6)'; g.font = '700 40px Archivo, sans-serif'; g.fillText(ordinal(place), X, y);
+      g.fillStyle = '#EEF0E6'; g.font = '800 42px Archivo, sans-serif'; g.fillText(fit(`${who(t.team)} (${t.team})`, 640), X + 120, y);
+      g.textAlign = 'right'; g.fillText(`${pts(t.points)} pts`, W - X, y); g.textAlign = 'left';
+      y += 70;
+    });
+    // highlights
+    y = Math.max(y + 20, 780);
+    const rows = [];
+    if (h.steal) rows.push(['Steal of the night', '#7CE0A3', h.steal.player, `${fmt(h.steal.price)} to ${who(h.steal.team)}`]);
+    if (h.war) rows.push(['Biggest bidding war', '#FF9F43', h.war.player, `${h.war.teams} teams${h.war.bids ? `, ${h.war.bids} bids` : ''}, ${who(h.war.team)} won at ${fmt(h.war.price)}`]);
+    if (h.overpay) rows.push(['Worst overpay', '#FF7A7A', h.overpay.player, `${fmt(h.overpay.price)} by ${who(h.overpay.team)}`]);
+    for (const [k, col, name, d] of rows) {
+      g.fillStyle = col; g.font = '700 32px Archivo, sans-serif'; g.fillText(k, X, y);
+      g.fillStyle = '#EEF0E6'; g.font = '800 44px Archivo, sans-serif'; g.fillText(fit(name, W - 2 * X), X, y + 52);
+      g.fillStyle = 'rgba(238,240,230,.7)'; g.font = '500 32px Archivo, sans-serif'; g.fillText(fit(d, W - 2 * X), X, y + 94);
+      y += 140;
+    }
+    // your finish
+    const mine = S.me?.team ? tot.findIndex((x) => x.team === S.me.team) : -1;
+    if (mine >= 0) {
+      const place = tot.findIndex((x) => x.points === tot[mine].points) + 1;
+      const yy = Math.max(y, H - 175);
+      g.fillStyle = 'rgba(238,240,230,.12)'; g.fillRect(X, yy, W - 2 * X, 2);
+      g.fillStyle = '#EEF0E6'; g.font = '700 36px Archivo, sans-serif';
+      g.fillText(fit(`You, ${S.me.name} (${S.me.team}): ${ordinal(place)} of ${tot.length}, ${pts(tot[mine].points)} pts`, W - 2 * X), X, yy + 58);
+    }
+    g.fillStyle = 'rgba(238,240,230,.4)'; g.font = '600 30px Archivo, sans-serif'; g.fillText('Gavel · IPL auction with friends', X, H - 55);
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+    const file = new File([blob], `Gavel game ${S.gameNo} recap.png`, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], text: `Game ${S.gameNo} recap: ${champs.map((c) => who(c.team)).join(' & ')} wins 👑` }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = file.name;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    toast('Game recap saved', true);
+  }
+  window.__gavelRecap = shareRecap;
+  document.addEventListener('click', (e) => { if (e.target.closest('#shareRecap')) shareRecap(); });
+
+  // ---------- warm-up: the free server naps when nobody's playing ----------
+  // The saved copy of the page opens straight away; this covers the ~minute the server takes to wake.
+  const warm = { el: null, t0: 0, raf: 0 };
+  function showWarm() {
+    if (warm.el) return;
+    warm.t0 = Date.now();
+    warm.el = document.createElement('div');
+    warm.el.id = 'warmRoot';
+    warm.el.innerHTML = `<div class="warm-box"><div class="warm-icon">${window.GavelIcons ? GavelIcons.svg('gavel') : '🔨'}</div>
+      <div class="warm-t">Warming up the auction room…</div>
+      <div class="warm-s">The free server naps when nobody's playing. It takes about a minute to wake up.</div>
+      <div class="warm-bar"><i></i></div><div class="warm-n">0%</div></div>`;
+    document.body.appendChild(warm.el);
+    const bar = warm.el.querySelector('.warm-bar i'), num = warm.el.querySelector('.warm-n');
+    const step = () => {
+      // eases towards 95% over about 50 s; the last bit fills when the server answers
+      const p = 95 * (1 - Math.exp(-(Date.now() - warm.t0) / 22000));
+      bar.style.width = p.toFixed(1) + '%'; num.textContent = Math.floor(p) + '%';
+      warm.raf = requestAnimationFrame(step);
+    };
+    step();
+  }
+  function hideWarm() {
+    if (!warm.el) return;
+    cancelAnimationFrame(warm.raf);
+    const el = warm.el;
+    warm.el = null;
+    el.querySelector('.warm-bar i').style.width = '100%';
+    el.querySelector('.warm-n').textContent = 'Ready';
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, 300);
+  }
+  (async () => {
+    const slow = setTimeout(showWarm, 1200);
+    let h = null;
+    while (!h) {
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        if (r.ok) h = await r.json();
+      } catch { /* still waking */ }
+      if (!h) await new Promise((res) => setTimeout(res, 2000));
+    }
+    clearTimeout(slow);
+    // a newer version went live since this phone saved its copy: reload once to get it
+    if (h.v && window.GAVEL_V && h.v !== window.GAVEL_V && sessionStorage.getItem('gavel_v_reload') !== h.v) {
+      sessionStorage.setItem('gavel_v_reload', h.v);
+      location.reload();
+      return;
+    }
+    hideWarm();
+  })();
+  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+
   // ---------- boot ----------
-  fetch('/api/meta').then((r) => r.json()).then((meta) => {
+  // keeps trying while the server wakes up
+  (async () => {
+    let meta = null;
+    while (!meta) {
+      try {
+        const r = await fetch('/api/meta');
+        if (r.ok) meta = await r.json();
+      } catch { /* still waking */ }
+      if (!meta) await new Promise((res) => setTimeout(res, 2000));
+    }
     META = meta;
     for (const p of meta.players) P.set(p.id, p);
     for (const t of meta.teams) T.set(t.code, t);
     render();
-  });
+  })();
 })();
