@@ -224,9 +224,12 @@ test/persist.test.js   restart mid-auction and come back; player IDs, PINs and h
 
 ## Saving bandwidth and the wake-up screen
 
-Render's free plan includes 5 GB of outbound bandwidth a month. Socket pushes are compressed
-(permessage-deflate) and pages, scripts and the player list are gzip/brotli compressed, so a game
-night uses a few tens of MB. Phones keep an offline copy of the page (`public/sw.js`), so it opens
+Render's free plan includes 5 GB of outbound bandwidth a month, and its proxy doesn't pass WebSocket
+compression through. So the game does its own: phones get only the parts of the game state that
+changed since the last update, deflate-compressed (`sd`/`sz` events, rebuilt in `public/app.js`;
+`test/delta.test.js` checks the result always equals the full state). That's about 20x less than
+sending the whole state on every bid. Pages, scripts and the player list are gzip/brotli
+compressed. The server logs one "Bandwidth:" line an hour with what it sent. Phones keep an offline copy of the page (`public/sw.js`), so it opens
 straight away even while the free server sleeps, and shows "Warming up the auction room…" until
 the server answers. When a new version is live, a phone with an older copy reloads once.
 

@@ -2,6 +2,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const express = require('express');
 const compression = require('compression');
 const { Server } = require('socket.io');
@@ -88,8 +89,7 @@ const rooms = new Map();
 
 const app = express();
 const server = http.createServer(app);
-// Bandwidth: every state push is compressed (permessage-deflate). The zlib window carries over
-// between messages, so a push that mostly repeats the last one costs very little.
+// WebSocket compression stays on for places that pass it through (it doesn't survive Render's proxy).
 const io = new Server(server, {
   pingInterval: 10000,
   pingTimeout: 8000,
@@ -98,6 +98,41 @@ const io = new Server(server, {
 });
 
 // ---------- state fan-out (coalesced to one push per tick per room) ----------
+// Bandwidth: Render's proxy doesn't pass WebSocket compression through, so the game does its own.
+// Phones that ask for it (auth.delta) get only the parts of the state that changed since the last
+// push to that connection ("sd"), and when they can unpack deflate (auth.z) anything bigger than a
+// few hundred bytes goes out compressed ("sz"). Older pages still get the whole state ("state").
+const bw = { full: 0, sent: 0, pushes: 0, since: Date.now(), conns: 0, deltaConns: 0, zConns: 0, wsDeflate: 0 };
+function pushState(sock, state, parts) {
+  if (!sock.data.delta) {
+    const j = JSON.stringify(state);
+    bw.full += j.length; bw.sent += j.length; bw.pushes++;
+    sock.emit('state', state);
+    return;
+  }
+  let sent = sock.data.sent;
+  const full = !sent;
+  if (full) sent = sock.data.sent = new Map();
+  const changed = [];
+  let fullLen = 2;
+  for (const [k, j] of parts) {
+    fullLen += k.length + j.length + 4;
+    if (sent.get(k) !== j) { changed.push(`${JSON.stringify(k)}:${j}`); sent.set(k, j); }
+  }
+  const del = [];
+  for (const k of sent.keys()) if (!parts.has(k)) del.push(k);
+  for (const k of del) sent.delete(k);
+  const body = `{${full ? '"f":1,' : ''}"p":{${changed.join(',')}}${del.length ? `,"d":${JSON.stringify(del)}` : ''}}`;
+  bw.full += fullLen; bw.pushes++;
+  if (sock.data.z && body.length > 300) {
+    const z = zlib.deflateRawSync(body, { level: 9 });
+    bw.sent += z.length;
+    sock.emit('sz', z);
+  } else {
+    bw.sent += body.length;
+    sock.emit('sd', body);
+  }
+}
 const pending = new Set();
 function emitRoom(room) {
   if (pending.has(room)) return;
@@ -107,10 +142,26 @@ function emitRoom(room) {
     for (const m of room.members.values()) {
       if (!m.sockets.size) continue;
       const state = room.stateFor(m.userId);
-      for (const sid of m.sockets) io.to(sid).emit('state', state);
+      let parts = null;
+      for (const sid of m.sockets) {
+        const sock = io.sockets.sockets.get(sid);
+        if (!sock) continue;
+        if (sock.data.delta && !parts) {
+          parts = new Map();
+          for (const [k, v] of Object.entries(state)) if (v !== undefined) parts.set(k, JSON.stringify(v));
+        }
+        pushState(sock, state, parts);
+      }
     }
   });
 }
+// one line an hour in the Render log: how much state went out and how much the savings cut
+setInterval(() => {
+  if (!bw.pushes) { bw.since = Date.now(); return; }
+  const mb = (n) => (n / 1048576).toFixed(1);
+  console.log(`Bandwidth: ${mb(bw.sent)} MB of game updates sent in the last ${Math.round((Date.now() - bw.since) / 60000)} min (${mb(bw.full)} MB without savings, ${bw.pushes} pushes). Connections ${bw.conns}: ${bw.deltaConns} changes-only, ${bw.zConns} compressed, ${bw.wsDeflate} offered WebSocket compression.`);
+  Object.assign(bw, { full: 0, sent: 0, pushes: 0, since: Date.now(), conns: 0, deltaConns: 0, zConns: 0, wsDeflate: 0 });
+}, 60 * 60 * 1000).unref();
 function fxRoom(room, event) {
   io.to(`room:${room.code}`).emit('fx', event);
 }
@@ -266,6 +317,16 @@ function liveRoom(code) {
 
 // ---------- sockets ----------
 io.on('connection', (socket) => {
+  const auth = socket.handshake.auth || {};
+  socket.data.delta = auth.delta === 1;
+  socket.data.z = socket.data.delta && auth.z === 1;
+  socket.data.sent = null;
+  bw.conns++;
+  if (socket.data.delta) bw.deltaConns++;
+  if (socket.data.z) bw.zConns++;
+  if (/permessage-deflate/.test(socket.request.headers['sec-websocket-extensions'] || '')) bw.wsDeflate++;
+  // the page lost track of the game (left a room, reloaded part of it): start again from a full state
+  socket.on('state:resync', () => { socket.data.sent = null; if (room && !room.closed) emitRoom(room); });
   let userId = null;
   let room = null;
   let voiceRoom = null; // voice can outlive being on the room screen (exit to home keeps talking)
@@ -288,6 +349,7 @@ io.on('connection', (socket) => {
     return room;
   };
   const attach = (r, uid, name, claimTeam) => {
+    socket.data.sent = null; // first push after joining is the full game
     if (voiceRoom && voiceRoom !== r) { dropVoice(); socket.emit('voice:closed'); }
     if (room && room !== r) {
       room.leaveSocket(userId, socket.id);

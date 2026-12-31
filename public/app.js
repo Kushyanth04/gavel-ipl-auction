@@ -118,7 +118,11 @@
   })();
   const routeCode = () => (location.pathname.match(/^\/room\/([A-Za-z0-9]{4,8})/) || [])[1]?.toUpperCase() || null;
 
-  const socket = io({ transports: ['websocket', 'polling'] });
+  // Bandwidth: ask for changes-only updates, compressed when this browser can unpack deflate
+  const canInflate = (() => {
+    try { return typeof DecompressionStream === 'function' && !!new DecompressionStream('deflate-raw'); } catch { return false; }
+  })();
+  const socket = io({ transports: ['websocket', 'polling'], auth: { delta: 1, z: canInflate ? 1 : 0 } });
   const call = (ev, payload = {}, quiet = false) => new Promise((resolve) => {
     socket.timeout(8000).emit(ev, payload, (err, res) => {
       if (err) res = { ok: false, error: 'Connection hiccup. Try again.' };
@@ -214,7 +218,20 @@
     const el = $('#conn');
     if (el) el.innerHTML = '<span class="chip red">Reconnecting…</span>';
   });
-  socket.on('state', (st) => {
+  // changes-only updates: rebuild the full state, one message at a time and in order
+  let stateQ = Promise.resolve();
+  const inflate = async (buf) => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  const applyPatch = (msg) => {
+    if (!msg.f && !S) { socket.emit('state:resync'); return; }
+    const st = msg.f ? {} : { ...S };
+    Object.assign(st, msg.p);
+    if (msg.d) for (const k of msg.d) delete st[k];
+    onState(st);
+  };
+  socket.on('sd', (txt) => { stateQ = stateQ.then(() => applyPatch(JSON.parse(txt))).catch((e) => console.error(e)); });
+  socket.on('sz', (buf) => { stateQ = stateQ.then(async () => applyPatch(JSON.parse(await inflate(buf)))).catch((e) => console.error(e)); });
+  socket.on('state', (st) => { stateQ = stateQ.then(() => onState(st)); });
+  function onState(st) {
     clockOffset = st.serverNow - Date.now();
     prevS = S;
     S = st;
@@ -231,7 +248,7 @@
     renderTakeover();
     renderMiniBid();
     syncWakeLock();
-  });
+  }
   socket.on('fx', (fx) => {
     if (fx.type === 'bid') sfx.bid();
     else if (fx.type === 'sold') sfx.sold();
